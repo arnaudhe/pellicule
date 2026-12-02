@@ -155,6 +155,7 @@ async fn main() {
             get(|| async { asset(FAVICON, "image/svg+xml") }),
         )
         .route("/api/dir/{id}", get(api_dir))
+        .route("/api/search", get(api_search))
         .route("/api/media/{id}", get(api_media))
         .route("/api/subs/{id}", get(api_subs))
         .route("/api/subs/{id}/embedded/{n}", get(api_embedded_subs))
@@ -297,6 +298,165 @@ struct Listing {
     crumbs: Vec<Crumb>,
     dirs: Vec<DirEntry>,
     files: Vec<FileEntry>,
+}
+
+// ---------------------------------------------------------------------------
+// Search
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    #[serde(default)]
+    q: String,
+}
+
+#[derive(Serialize)]
+struct SearchDir {
+    id: String,
+    name: String,
+    path: String,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct SearchFile {
+    id: String,
+    name: String,
+    path: String,
+    kind: Kind,
+}
+
+#[derive(Serialize)]
+struct SearchResults {
+    query: String,
+    dirs: Vec<SearchDir>,
+    files: Vec<SearchFile>,
+    truncated: bool,
+}
+
+const MAX_DIRS: usize = 60;
+const MAX_FILES: usize = 400;
+
+/// Lowercases and strips the most common Latin diacritics ("Été" → "ete").
+fn fold(s: &str) -> String {
+    s.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
+            'ç' => 'c',
+            'è' | 'é' | 'ê' | 'ë' => 'e',
+            'ì' | 'í' | 'î' | 'ï' => 'i',
+            'ñ' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' => 'o',
+            'ù' | 'ú' | 'û' | 'ü' => 'u',
+            'ý' | 'ÿ' => 'y',
+            '_' | '-' | '.' => ' ',
+            c => c,
+        })
+        .collect()
+}
+
+/// Every term must appear in the path, and at least one in the name itself,
+/// so that "2025 plage" finds "2025/…/plage.jpg" without listing all of 2025.
+fn matches(rel: &Path, terms: &[String]) -> bool {
+    let name = fold(&file_name(rel));
+    let path = fold(&rel.to_string_lossy());
+    terms.iter().all(|t| path.contains(t.as_str()))
+        && terms.iter().any(|t| name.contains(t.as_str()))
+}
+
+fn parent_label(rel: &Path) -> String {
+    rel.parent()
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
+        .unwrap_or_default()
+}
+
+async fn api_search(
+    State(st): State<Shared>,
+    Query(q): Query<SearchQuery>,
+) -> Result<Json<SearchResults>, StatusCode> {
+    let query = q.q.trim().to_string();
+    let terms: Vec<String> = fold(&query)
+        .split_whitespace()
+        .map(str::to_string)
+        .collect();
+    if terms.is_empty() {
+        return Ok(Json(SearchResults {
+            query,
+            dirs: vec![],
+            files: vec![],
+            truncated: false,
+        }));
+    }
+    // Keep the index reasonably fresh without slowing the request down.
+    if st
+        .index
+        .scan_age()
+        .is_none_or(|a| a > std::time::Duration::from_secs(120))
+    {
+        let st = st.clone();
+        tokio::task::spawn_blocking(move || st.index.scan());
+    }
+    let st2 = st.clone();
+    tokio::task::spawn_blocking(move || {
+        let first = terms[0].clone();
+        let mut found = st2
+            .index
+            .find(|rel| !rel.as_os_str().is_empty() && matches(rel, &terms));
+        // Best matches first: name starting with the query, then shallow paths.
+        found.sort_by(|(_, a), (_, b)| {
+            let sa = !fold(&file_name(a)).starts_with(&first);
+            let sb = !fold(&file_name(b)).starts_with(&first);
+            sa.cmp(&sb)
+                .then_with(|| a.components().count().cmp(&b.components().count()))
+                .then_with(|| natural_cmp(&a.to_string_lossy(), &b.to_string_lossy()))
+        });
+        let mut dirs = Vec::new();
+        let mut files = Vec::new();
+        let mut truncated = false;
+        for (id, rel) in found {
+            let Some(abs) = st2.index.absolute(&rel) else {
+                continue;
+            };
+            let Ok(meta) = std::fs::metadata(&abs) else {
+                continue;
+            };
+            if meta.is_dir() {
+                if dirs.len() >= MAX_DIRS {
+                    truncated = true;
+                    continue;
+                }
+                dirs.push(SearchDir {
+                    id,
+                    name: file_name(&rel),
+                    path: parent_label(&rel),
+                    count: count_media(&abs),
+                });
+            } else {
+                let kind = media::kind_of(&rel);
+                if kind == Kind::Other {
+                    continue;
+                }
+                if files.len() >= MAX_FILES {
+                    truncated = true;
+                    break;
+                }
+                files.push(SearchFile {
+                    id,
+                    name: file_name(&rel),
+                    path: parent_label(&rel),
+                    kind,
+                });
+            }
+        }
+        Ok(Json(SearchResults {
+            query,
+            dirs,
+            files,
+            truncated,
+        }))
+    })
+    .await
+    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
 fn count_media(abs: &Path) -> usize {
@@ -767,6 +927,24 @@ async fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn search_matching() {
+        let t = |q: &str| {
+            fold(q)
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        let p = Path::new("2025/Vacances Été/IMG_plage-01.jpg");
+        assert!(matches(p, &t("plage")));
+        assert!(matches(p, &t("ETE plage")));
+        assert!(
+            !matches(p, &t("2025")),
+            "folder-only terms must not match every file"
+        );
+        assert!(!matches(p, &t("plage hiver")));
+    }
 
     #[test]
     fn natural_sort() {

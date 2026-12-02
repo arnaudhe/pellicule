@@ -16,11 +16,14 @@
     time: $("#c-time"), badge: $("#c-badge"), seek: $("#seek"), seekFill: $("#seek-fill"),
     seekBuffer: $("#seek-buffer"), seekHover: $("#seek-hover"),
     subsBtn: $("#c-subs"), subsMenu: $("#subs-menu"), subtitle: $("#subtitle"),
+    top: $(".top"), search: $("#search"), searchInput: $("#search-input"), heading: $("#heading"),
   };
 
   const state = {
-    dir: null,        // current listing
-    items: [],        // media files of current listing
+    dir: null,        // current folder listing (null while showing search results)
+    items: [],        // media files of the current view (folder or search)
+    back: "/",        // URL of the current gallery view, where the viewer returns
+    beforeSearch: "/",// folder URL to restore when the search is cleared
     index: -1,        // index of the open media in items
     token: 0,         // guards against out-of-order async loads
   };
@@ -61,15 +64,19 @@
 
   // ------------------------------------------------------------------ routing
 
+  const here = () => location.pathname + location.search;
+
   const route = () => {
     const m = location.pathname.match(/^\/(d|m)\/([A-Za-z0-9_-]{16})$/);
-    if (!m) return { type: "d", id: ROOT };
-    return { type: m[1], id: m[2] };
+    if (m) return { type: m[1], id: m[2] };
+    const q = new URLSearchParams(location.search).get("q");
+    if (location.pathname === "/" && q && q.trim()) return { type: "s", q: q.trim() };
+    return { type: "d", id: ROOT };
   };
 
   const go = (url, replace = false) => {
-    if (url === location.pathname) return;
-    const from = replace && history.state ? history.state.from : location.pathname;
+    if (url === here()) return;
+    const from = replace && history.state ? history.state.from : here();
     history[replace ? "replaceState" : "pushState"]({ from }, "", url);
     render();
   };
@@ -85,16 +92,19 @@
   async function render() {
     const r = route();
     try {
-      if (r.type === "d") {
-        const wasOpen = !el.viewer.hidden;
-        closeViewer();
-        // Returning from the viewer to the same folder: keep the scroll position.
-        if (!(wasOpen && state.dir && state.dir.id === r.id)) await loadDir(r.id);
-      } else {
+      if (r.type === "m") {
         const info = await api(`/api/media/${r.id}`);
-        if (!state.dir || state.dir.id !== info.parent) await loadDir(info.parent, false);
+        // Keep the current view (folder or search results) if it holds this media.
+        if (!state.items.some((f) => f.id === info.id)) await loadDir(info.parent, false);
         openMedia(info);
+        return;
       }
+      const wasOpen = !el.viewer.hidden;
+      closeViewer();
+      // Returning from the viewer to the same view: keep the scroll position.
+      if (wasOpen && state.back === here()) return;
+      if (r.type === "s") await loadSearch(r.q);
+      else await loadDir(r.id);
     } catch (err) {
       closeViewer();
       showError(err.message);
@@ -104,6 +114,7 @@
   // ------------------------------------------------------------------ gallery
 
   function showError(msg) {
+    el.heading.hidden = true;
     el.folders.replaceChildren();
     el.media.replaceChildren();
     el.empty.hidden = true;
@@ -111,11 +122,45 @@
     el.error.textContent = msg;
   }
 
+  const folderIcon = () =>
+    svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>');
+
+  function folderCard(d) {
+    const cover = h("div", { class: "cover" }, folderIcon());
+    if (d.count) cover.append(fadeIn(h("img", { src: `/thumb/${d.id}`, loading: "lazy", alt: "" })));
+    const count = h("span", { class: "count" }, d.count ? String(d.count) : "");
+    const meta = d.path !== undefined
+      ? h("div", { class: "meta" },
+          h("div", { class: "txt" },
+            h("span", { class: "name", title: d.name }, d.name),
+            h("span", { class: "path" }, d.path || TITLE)), count)
+      : h("div", { class: "meta" }, h("span", { class: "name", title: d.name }, d.name), count);
+    return h("a", { class: "folder", href: `/d/${d.id}`, "data-nav": "" }, cover, meta);
+  }
+
+  function fileTile(f) {
+    const title = f.path !== undefined ? `${f.path ? f.path + "/" : ""}${f.name}` : f.name;
+    const tile = h("a", { class: `tile ${f.kind}`, href: `/m/${f.id}`, "data-nav": "", title },
+      h("span", { class: "ph" }, f.name));
+    tile.append(fadeIn(h("img", { src: `/thumb/${f.id}`, loading: "lazy", alt: f.name })));
+    if (f.kind === "video") {
+      tile.append(h("span", { class: "play" }, svg('<path class="fill" d="M8 5v14l11-7z"/>'), "vidéo"));
+    }
+    const label = h("span", { class: "label" }, f.name);
+    if (f.path) label.append(h("span", { class: "path" }, f.path));
+    tile.append(label);
+    return tile;
+  }
+
   async function loadDir(id, scroll = true) {
     const dir = await api(`/api/dir/${id}`);
     state.dir = dir;
     state.items = dir.files;
+    state.back = id === ROOT ? "/" : `/d/${id}`;
+    state.beforeSearch = state.back;
+    if (document.activeElement !== el.searchInput) setSearchValue("");
     el.error.hidden = true;
+    el.heading.hidden = true;
     document.title = dir.crumbs.length > 1 ? `${dir.name} — ${TITLE}` : TITLE;
 
     el.crumbs.replaceChildren();
@@ -126,29 +171,76 @@
         : h("a", { href: `/d/${c.id}`, "data-nav": "" }, c.name));
     });
 
-    el.folders.replaceChildren(...dir.dirs.map((d) => {
-      const cover = h("div", { class: "cover" },
-        svg('<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'));
-      if (d.count) cover.append(fadeIn(h("img", { src: `/thumb/${d.id}`, loading: "lazy", alt: "" })));
-      return h("a", { class: "folder", href: `/d/${d.id}`, "data-nav": "" }, cover,
-        h("div", { class: "meta" },
-          h("span", { class: "name", title: d.name }, d.name),
-          h("span", { class: "count" }, d.count ? String(d.count) : "")));
-    }));
-
-    el.media.replaceChildren(...dir.files.map((f) => {
-      const tile = h("a", { class: `tile ${f.kind}`, href: `/m/${f.id}`, "data-nav": "", title: f.name },
-        h("span", { class: "ph" }, f.name));
-      tile.append(fadeIn(h("img", { src: `/thumb/${f.id}`, loading: "lazy", alt: f.name })));
-      if (f.kind === "video") {
-        tile.append(h("span", { class: "play" }, svg('<path class="fill" d="M8 5v14l11-7z"/>'), "vidéo"));
-      }
-      tile.append(h("span", { class: "label" }, f.name));
-      return tile;
-    }));
+    el.folders.replaceChildren(...dir.dirs.map(folderCard));
+    el.media.replaceChildren(...dir.files.map(fileTile));
+    el.empty.textContent = "Ce dossier est vide.";
     el.empty.hidden = dir.dirs.length + dir.files.length > 0;
     if (scroll) window.scrollTo(0, 0);
   }
+
+  // ------------------------------------------------------------------ search
+
+  let searchToken = 0;
+
+  async function loadSearch(q) {
+    const token = ++searchToken;
+    const res = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    if (token !== searchToken) return;
+    state.dir = null;
+    state.items = res.files;
+    state.back = `/?q=${encodeURIComponent(q)}`;
+    if (document.activeElement !== el.searchInput) setSearchValue(q);
+    el.error.hidden = true;
+    document.title = `Recherche « ${q} » — ${TITLE}`;
+    el.crumbs.replaceChildren(h("span", { class: "sep" }, "/"), h("span", { class: "here" }, "Recherche"));
+
+    const n = res.dirs.length + res.files.length;
+    el.heading.hidden = n === 0;
+    el.heading.replaceChildren(
+      h("strong", {}, `${n}${res.truncated ? "+" : ""} résultat${n > 1 ? "s" : ""}`),
+      ` pour « ${q} »`);
+    el.folders.replaceChildren(...res.dirs.map(folderCard));
+    el.media.replaceChildren(...res.files.map(fileTile));
+    el.empty.textContent = `Aucun résultat pour « ${q} ».`;
+    el.empty.hidden = n > 0;
+    window.scrollTo(0, 0);
+  }
+
+  function setSearchValue(v) {
+    el.searchInput.value = v;
+    el.search.classList.toggle("filled", !!v);
+  }
+
+  let searchTimer = 0;
+  function runSearch(immediate = false) {
+    clearTimeout(searchTimer);
+    const q = el.searchInput.value.trim();
+    el.search.classList.toggle("filled", !!el.searchInput.value);
+    const apply = () => {
+      const onSearch = route().type === "s";
+      if (!q) { if (onSearch) go(state.beforeSearch, true); return; }
+      // First keystroke pushes a history entry; refinements replace it.
+      go(`/?q=${encodeURIComponent(q)}`, onSearch);
+    };
+    if (immediate) apply(); else searchTimer = setTimeout(apply, 250);
+  }
+  el.searchInput.addEventListener("input", () => runSearch());
+  el.search.addEventListener("submit", (e) => { e.preventDefault(); runSearch(true); });
+  el.searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.stopPropagation();
+      if (el.searchInput.value) { setSearchValue(""); runSearch(true); }
+      else el.searchInput.blur();
+    }
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || !el.viewer.hidden || e.ctrlKey || e.metaKey) return;
+    if (/^(INPUT|TEXTAREA)$/.test(e.target.tagName)) return;
+    e.preventDefault();
+    el.searchInput.focus();
+    el.searchInput.select();
+  });
+  window.addEventListener("scroll", () => el.top.classList.toggle("scrolled", window.scrollY > 4), { passive: true });
 
   // ------------------------------------------------------------------ image adjustments
 
@@ -204,11 +296,11 @@
     document.body.style.overflow = "";
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     if (state.dir) document.title = state.dir.crumbs.length > 1 ? `${state.dir.name} — ${TITLE}` : TITLE;
+    else if (route().type === "s") document.title = `Recherche « ${route().q} » — ${TITLE}`;
   }
 
   function leaveViewer() {
-    const parent = state.dir ? state.dir.id : ROOT;
-    const url = parent === ROOT ? "/" : `/d/${parent}`;
+    const url = state.back;
     // Opened from the gallery: going back keeps history tidy and scroll position.
     if (history.state && history.state.from === url) history.back();
     else go(url);

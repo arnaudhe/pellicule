@@ -14,6 +14,10 @@ d'un dossier (et de ses sous-dossiers) dans le navigateur.
 - **Sous-titres** : fichiers `.srt` / `.vtt` à côté de la vidéo (`film.srt`, `film.fr.srt`…),
   encodage UTF-8, UTF-16 ou Windows-1252 détecté ; pistes texte intégrées (mkv, mp4) ;
   choix de la piste et réglage du décalage.
+- **Recherche** : champ en haut de page (raccourci `/`) sur les noms de fichiers et de dossiers
+  de toute l'arborescence, insensible à la casse et aux accents (« ete » trouve « Été »).
+  Plusieurs mots affinent : `2025 plage` trouve les fichiers « plage » rangés sous `2025`.
+  Les résultats sont partageables (`/?q=plage`) et la visionneuse navigue dans les résultats.
 - **Réglages d'image** : luminosité, gamma, contraste, saturation (curseurs, mémorisés).
 - **Liens opaques** : chaque fichier / dossier est désigné par un identifiant de 16 caractères
   (BLAKE3 à clé du chemin, encodé base64url), `2025/vacances/toto/IMG_01.jpg` devient un lien de la forme `/m/iVDX8VGFHhtXhXK8`.
@@ -46,10 +50,11 @@ cargo build --release
 | `--no-cache` | | | désactive le cache disque |
 | `--ffmpeg`, `--ffprobe` | `PELLICULE_FFMPEG`, `PELLICULE_FFPROBE` | `ffmpeg`, `ffprobe` | exécutables |
 
-## Raccourcis clavier (visionneuse)
+## Raccourcis clavier
 
 | Touche | Action |
 |---|---|
+| `/` | rechercher (dans la galerie) |
 | ← / → | photo précédente / suivante — en vidéo : ±10 s (Maj : ±60 s) |
 | PgPréc / PgSuiv, `p` / `n` | média précédent / suivant |
 | Espace, `k` | lecture / pause |

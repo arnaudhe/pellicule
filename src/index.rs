@@ -79,6 +79,22 @@ impl Index {
         None
     }
 
+    /// Time elapsed since the last full scan.
+    pub fn scan_age(&self) -> Option<Duration> {
+        self.last_scan.read().unwrap().map(|t| t.elapsed())
+    }
+
+    /// All indexed (id, relative path) pairs accepted by `pred`.
+    pub fn find(&self, pred: impl Fn(&Path) -> bool) -> Vec<(String, PathBuf)> {
+        self.map
+            .read()
+            .unwrap()
+            .iter()
+            .filter(|(_, p)| pred(p))
+            .map(|(id, p)| (id.clone(), p.clone()))
+            .collect()
+    }
+
     /// Full recursive scan of the root folder.
     pub fn scan(&self) -> usize {
         *self.last_scan.write().unwrap() = Some(Instant::now());

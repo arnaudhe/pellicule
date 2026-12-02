@@ -23,11 +23,20 @@
 </svg>
 
 <header class="top">
-  <a class="brand" href="/" data-nav>{{TITLE}}</a>
+  <a class="brand" href="/" data-nav>
+    <span class="mark" aria-hidden="true"></span>
+    <span class="brand-name">{{TITLE}}</span>
+  </a>
   <nav class="crumbs" id="crumbs" aria-label="Fil d'Ariane"></nav>
+  <form class="search" id="search" role="search" autocomplete="off">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M16 16l4.5 4.5"/></svg>
+    <input id="search-input" type="search" placeholder="Rechercher" aria-label="Rechercher une photo, une vidéo ou un dossier" spellcheck="false">
+    <kbd id="search-kbd">/</kbd>
+  </form>
 </header>
 
 <main id="gallery" class="gallery">
+  <h2 id="heading" class="heading" hidden></h2>
   <section id="folders" class="folders"></section>
   <section id="media" class="grid"></section>
   <p id="empty" class="empty" hidden>Ce dossier est vide.</p>
