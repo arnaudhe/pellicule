@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+# Smoke test: starts the real binary on a throw-away media folder and checks
+# the main HTTP endpoints, without and with a password.
+#
+#   scripts/smoke.sh [path/to/pellicule]     (default: target/debug/pellicule)
+set -euo pipefail
+
+BIN=${1:-target/debug/pellicule}
+PORT=${PORT:-18080}
+BASE="http://127.0.0.1:$PORT"
+WORK=$(mktemp -d)
+PID=""
+
+cleanup() {
+  [ -n "$PID" ] && kill "$PID" 2>/dev/null || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+fail() { echo "✗ $*" >&2; [ -f "$WORK/log" ] && cat "$WORK/log" >&2; exit 1; }
+ok() { echo "✓ $*"; }
+
+# A 1×1 PNG and a subtitle-free tree.
+mkdir -p "$WORK/media/2025/Été à la plage" "$WORK/cache"
+echo 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC' \
+  | base64 -d > "$WORK/media/2025/Été à la plage/plage-01.png"
+
+start() {
+  "$BIN" "$WORK/media" --port "$PORT" --title "Smoke" --cache-dir "$WORK/cache" "$@" > "$WORK/log" 2>&1 &
+  PID=$!
+  for _ in $(seq 50); do
+    curl -fs -o /dev/null "$BASE/static/style.css" && return 0
+    sleep 0.1
+  done
+  fail "le serveur n'a pas démarré"
+}
+stop() { kill "$PID"; wait "$PID" 2>/dev/null || true; PID=""; }
+code() { curl -s -o /dev/null -w '%{http_code}' "$@"; }
+
+# --- Without password -------------------------------------------------------
+start
+page=$(curl -fs "$BASE/")
+ROOT=$(sed -n 's/.*data-root="\([^"]*\)".*/\1/p' <<< "$page")
+[[ "$ROOT" =~ ^[A-Za-z0-9_-]{16}$ ]] || fail "identifiant racine absent de la page"
+grep -q "<title>Smoke</title>" <<< "$page" || fail "titre non injecté"
+ok "page d'accueil"
+
+listing=$(curl -fs "$BASE/api/dir/$ROOT")
+grep -q '"name":"2025"' <<< "$listing" || fail "listing racine : $listing"
+ok "listing"
+
+results=$(curl -fs "$BASE/api/search?q=ETE%20plage")
+FILE=$(sed -n 's/.*"files":\[{"id":"\([^"]*\)".*/\1/p' <<< "$results")
+[ -n "$FILE" ] || fail "recherche sans résultat : $results"
+ok "recherche (casse et accents ignorés)"
+
+[ "$(code "$BASE/raw/$FILE")" = 200 ] || fail "/raw"
+[ "$(curl -s -o /dev/null -w '%{content_type}' "$BASE/thumb/$FILE")" = image/jpeg ] || fail "/thumb"
+[ "$(code "$BASE/api/dir/AAAAAAAAAAAAAAAA")" = 404 ] || fail "id inconnu"
+[ "$(code "$BASE/raw/..%2F..%2Fetc%2Fpasswd")" = 404 ] || fail "chemin hors racine"
+ok "fichiers, miniatures, 404"
+stop
+
+# --- With password ----------------------------------------------------------
+HASH=$(printf 'tournesol' | "$BIN" --hash-password)
+start --password-hash "$HASH"
+[ "$(code "$BASE/api/dir/$ROOT")" = 401 ] || fail "API accessible sans session"
+[ "$(code "$BASE/")" = 303 ] || fail "pas de redirection vers /login"
+[ "$(code -d password=faux "$BASE/login")" = 401 ] || fail "mauvais mot de passe accepté"
+COOKIE=$(curl -s -D - -o /dev/null -d password=tournesol "$BASE/login" \
+  | sed -n 's/^[Ss]et-[Cc]ookie: \(pellicule_session=[^;]*\).*/\1/p' | tr -d '\r')
+[ -n "$COOKIE" ] || fail "pas de cookie de session"
+[ "$(code -b "$COOKIE" "$BASE/api/dir/$ROOT")" = 200 ] || fail "session refusée"
+ok "authentification"
+stop
+
+echo "Smoke test réussi."

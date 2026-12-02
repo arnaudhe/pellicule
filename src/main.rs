@@ -73,7 +73,7 @@ struct Args {
     password_hash: Option<String>,
 
     /// Demande un mot de passe, affiche son hash Argon2 puis quitte
-    #[arg(long, exclusive = true)]
+    #[arg(long)]
     hash_password: bool,
 
     /// Exécutable ffmpeg

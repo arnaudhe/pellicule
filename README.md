@@ -1,5 +1,7 @@
 # Pellicule
 
+[![CI](https://github.com/arnaudhe/pellicule/actions/workflows/ci.yml/badge.svg)](https://github.com/arnaudhe/pellicule/actions/workflows/ci.yml)
+
 Galerie web photo & vidéo, sobre et élégante, écrite en Rust. Elle sert le contenu
 d'un dossier (et de ses sous-dossiers) dans le navigateur.
 
@@ -26,17 +28,51 @@ d'un dossier (et de ses sous-dossiers) dans le navigateur.
   (BLAKE3 à clé du chemin, encodé base64url), `2025/vacances/toto/IMG_01.jpg` devient un lien de la forme `/m/iVDX8VGFHhtXhXK8`.
   Les liens sont stables entre deux redémarrages ; avec `--secret`, ils ne sont pas devinables.
 
-## Prérequis
+## Installation
+
+### Binaire précompilé (Linux x64 / arm64)
+
+Chaque release publie des binaires statiques (musl, sans dépendance) :
+
+```bash
+curl -L https://github.com/arnaudhe/pellicule/releases/latest/download/pellicule-linux-amd64.tar.gz | tar xz
+```
+
+(`pellicule-linux-arm64.tar.gz` pour ARM 64 bits, Raspberry Pi 4/5 compris.) Installez aussi
+`ffmpeg` pour les vidéos non natives.
+
+### Docker
+
+L'image (amd64 et arm64) embarque ffmpeg. Montez vos médias dans `/media` (en lecture seule
+de préférence) et, si vous le souhaitez, un volume pour le cache des miniatures :
+
+```bash
+docker run -d --name pellicule -p 8080:8080 -v /chemin/photos:/media:ro -v pellicule-cache:/cache -e PELLICULE_TITLE="Nos souvenirs" -e PELLICULE_SECRET="une phrase secrète" ghcr.io/arnaudhe/pellicule:latest
+```
+
+Avec mot de passe :
+
+```bash
+docker run --rm -it ghcr.io/arnaudhe/pellicule:latest --hash-password
+```
+
+puis ajoutez `-e PELLICULE_PASSWORD_HASH='$argon2id$…'` à la commande `docker run`.
+Tags disponibles : `latest`, `X.Y.Z`, `X.Y`. Pour construire l'image depuis les sources :
+`docker build -t pellicule .`
+
+### Depuis les sources
+
+Prérequis :
 
 - Rust ≥ 1.85 (édition 2024)
 - `ffmpeg` et `ffprobe` dans le `PATH` (recommandé ; sans eux, seuls les formats natifs du
   navigateur sont lisibles et les vidéos n'ont pas de miniature)
 
-## Utilisation
-
 ```bash
 cargo build --release
 ```
+
+## Utilisation
 
 ```bash
 ./target/release/pellicule /chemin/vers/photos --ip 0.0.0.0 --port 8080 --title "Nos souvenirs" --secret "une phrase secrète"
@@ -98,3 +134,28 @@ d'environnement `PELLICULE_PASSWORD_HASH` (fichier `EnvironmentFile=` de systemd
 - Sans `--password-hash`, la galerie est ouverte à quiconque atteint le port. Hors réseau local,
   servez-la en HTTPS (reverse proxy) : le mot de passe transite sinon en clair.
 - Les liens symboliques sont suivis.
+
+## Développement
+
+```bash
+cargo fmt --check
+```
+
+```bash
+cargo clippy --all-targets -- -D warnings
+```
+
+```bash
+cargo test
+```
+
+```bash
+scripts/smoke.sh
+```
+
+`scripts/smoke.sh` lance le vrai binaire sur un dossier temporaire et vérifie les principales
+routes HTTP, avec et sans mot de passe. La CI (`.github/workflows/ci.yml`) exécute ces étapes sur
+`main` et les pull requests et vérifie que l'image Docker se construit. Publier une release
+GitHub (`vX.Y.Z`) déclenche `.github/workflows/release.yml` : binaires statiques amd64/arm64
+(avec somme SHA-256) attachés à la release, et image multi-plateforme poussée sur
+`ghcr.io/arnaudhe/pellicule`.
