@@ -139,24 +139,13 @@ fn load_or_create_key(dir: Option<&Path>) -> [u8; 32] {
     {
         return key;
     }
+    // The folder is private (checked by cache::prepare); the file is 0600 anyway.
     let key = random_key();
-    let _ = std::fs::create_dir_all(dir);
-    #[cfg(unix)]
-    {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        if let Ok(mut f) = std::fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .mode(0o600)
-            .open(&file)
-        {
-            let _ = f.write_all(&key);
-        }
+    if let Err(e) = crate::cache::write_atomic(&file, &key) {
+        eprintln!(
+            "⚠ clé de session non enregistrée ({e}) : les sessions ne survivront pas au redémarrage."
+        );
     }
-    #[cfg(not(unix))]
-    let _ = std::fs::write(&file, key);
     key
 }
 

@@ -1,4 +1,5 @@
 mod auth;
+mod cache;
 mod index;
 mod media;
 mod subs;
@@ -58,7 +59,8 @@ struct Args {
     )]
     secret: String,
 
-    /// Dossier de cache des miniatures (défaut : <tmp>/pellicule-cache)
+    /// Dossier de cache (miniatures, clé de session), privé à l'utilisateur.
+    /// Défaut : $XDG_CACHE_HOME/pellicule ou ~/.cache/pellicule
     #[arg(long, env = "PELLICULE_CACHE")]
     cache_dir: Option<PathBuf>,
 
@@ -130,10 +132,7 @@ async fn main() {
     let cache_dir = if args.no_cache {
         None
     } else {
-        Some(
-            args.cache_dir
-                .unwrap_or_else(|| std::env::temp_dir().join("pellicule-cache")),
-        )
+        cache::prepare(args.cache_dir.unwrap_or_else(cache::default_dir))
     };
 
     if args.secret.is_empty() {

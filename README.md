@@ -50,6 +50,9 @@ de préférence) et, si vous le souhaitez, un volume pour le cache des miniature
 docker run -d --name pellicule -p 8080:8080 -v /chemin/photos:/media:ro -v pellicule-cache:/cache -e PELLICULE_TITLE="Nos souvenirs" -e PELLICULE_SECRET="une phrase secrète" ghcr.io/arnaudhe/pellicule:latest
 ```
 
+Pour le cache, préférez un volume nommé comme ci-dessus : un dossier de l'hôte monté sur `/cache`
+doit appartenir à l'utilisateur du conteneur (uid 10001), sinon le cache est désactivé.
+
 Avec mot de passe :
 
 ```bash
@@ -85,7 +88,7 @@ cargo build --release
 | `-p, --port` | `PELLICULE_PORT` | `8080` | port d'écoute |
 | `-t, --title` | `PELLICULE_TITLE` | `Pellicule` | titre affiché |
 | `-s, --secret` | `PELLICULE_SECRET` | *(vide)* | clé des identifiants opaques |
-| `--cache-dir` | `PELLICULE_CACHE` | `<tmp>/pellicule-cache` | cache des miniatures |
+| `--cache-dir` | `PELLICULE_CACHE` | `~/.cache/pellicule` | cache (miniatures, clé de session) |
 | `--no-cache` | | | désactive le cache disque |
 | `--password-hash` | `PELLICULE_PASSWORD_HASH` | *(aucun)* | active le mot de passe (hash Argon2) |
 | `--hash-password` | | | génère un hash puis quitte |
@@ -113,6 +116,17 @@ d'environnement `PELLICULE_PASSWORD_HASH` (fichier `EnvironmentFile=` de systemd
 - Changer de mot de passe invalide toutes les sessions existantes.
 - Derrière un reverse proxy local, l'adresse du client est lue dans `X-Forwarded-For`
   et le cookie reçoit l'attribut `Secure` si `X-Forwarded-Proto: https`.
+
+## Cache
+
+Le dossier de cache contient les miniatures (`<id>-<date de modification>-400.jpg`) et la clé
+de session (`session.key`). Par défaut : `$XDG_CACHE_HOME/pellicule`, sinon `~/.cache/pellicule`.
+
+Comme les miniatures montrent les photos et que la clé signe les sessions, le dossier doit être
+privé : Pellicule le crée en `0700`, resserre ses droits s'ils sont plus larges, et **refuse**
+(cache désactivé, avec un avertissement) un dossier appartenant à un autre utilisateur ou un lien
+symbolique — par exemple un dossier créé à l'avance dans `/tmp` par un autre compte. Évitez
+`/tmp` pour un service permanent : il est souvent vidé au redémarrage.
 
 ## Raccourcis clavier
 

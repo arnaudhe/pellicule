@@ -18,13 +18,7 @@ pub struct Thumbnailer {
 
 impl Thumbnailer {
     pub fn new(cache_dir: Option<PathBuf>) -> Self {
-        let cache_dir = cache_dir.and_then(|d| match std::fs::create_dir_all(&d) {
-            Ok(()) => Some(d),
-            Err(e) => {
-                eprintln!("⚠ cache de miniatures désactivé ({}): {e}", d.display());
-                None
-            }
-        });
+        // The folder was created and checked by cache::prepare.
         let workers = std::thread::available_parallelism()
             .map(|n| n.get())
             .unwrap_or(2);
@@ -74,10 +68,9 @@ impl Thumbnailer {
         }?;
 
         if let Some(f) = cache_file {
-            let tmp = f.with_extension("tmp");
-            if tokio::fs::write(&tmp, &bytes).await.is_ok() {
-                let _ = tokio::fs::rename(&tmp, &f).await;
-            }
+            let data = bytes.clone();
+            let _ =
+                tokio::task::spawn_blocking(move || crate::cache::write_atomic(&f, &data)).await;
         }
         Some(bytes)
     }
