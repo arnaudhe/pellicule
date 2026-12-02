@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<title>Connexion — {{TITLE}}</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="login-page">
+<form class="login" method="post" action="/login">
+  <div class="brand"><span class="mark" aria-hidden="true"></span><span class="brand-name">{{TITLE}}</span></div>
+  <p>Cette galerie est privée.</p>
+  <input type="password" name="password" placeholder="Mot de passe" aria-label="Mot de passe" autocomplete="current-password" autofocus required>
+  <input type="hidden" name="next" value="{{NEXT}}">
+  <span class="err" role="alert" {{ERROR_HIDDEN}}>{{ERROR}}</span>
+  <button type="submit">Entrer</button>
+</form>
+</body>
+</html>

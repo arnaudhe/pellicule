@@ -30,6 +30,11 @@
 
   const api = async (url) => {
     const r = await fetch(url);
+    if (r.status === 401) {
+      // Session expired: back to the login form, then here.
+      location.href = `/login?next=${encodeURIComponent(location.pathname + location.search)}`;
+      throw new Error("Session expirée.");
+    }
     if (!r.ok) throw new Error(r.status === 404 ? "Introuvable." : `Erreur ${r.status}`);
     return r.json();
   };

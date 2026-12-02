@@ -64,6 +64,36 @@ svg .fill { fill: currentColor; stroke: none; }
 }
 .search:focus-within kbd, .search.filled kbd { display: none; }
 
+.logout { flex: none; margin: 0; }
+.logout button {
+  width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px;
+  color: var(--muted); transition: background .2s, color .2s;
+}
+.logout button:hover { background: var(--bg-2); color: var(--text); }
+.logout svg { width: 18px; height: 18px; }
+
+/* ---------- Login ---------- */
+.login-page { display: grid; place-items: center; min-height: 100vh; padding: 24px; }
+.login {
+  width: min(360px, 100%); display: flex; flex-direction: column; gap: 14px;
+  padding: 32px 28px 28px; border-radius: 16px; background: var(--bg-2); border: 1px solid var(--line);
+  box-shadow: 0 24px 60px rgba(0,0,0,.45); animation: fade .3s ease;
+}
+.login .brand { margin-bottom: 8px; }
+.login p { margin: 0; color: var(--muted); font-size: 13px; }
+.login input {
+  height: 42px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line);
+  background: var(--bg); color: var(--text); font: inherit; outline: 0; transition: border-color .2s;
+}
+.login input:focus { border-color: #5a5a63; }
+.login button {
+  height: 42px; border-radius: 10px; font-weight: 600; color: #1a1408;
+  background: linear-gradient(135deg, #f0d08f, #d9a24e); transition: filter .2s;
+}
+.login button:hover { filter: brightness(1.07); }
+.login .err { color: #f0a08a; font-size: 13px; }
+@keyframes fade { from { opacity: 0; } }
+
 .heading { font-size: 15px; font-weight: 500; color: var(--muted); margin: 6px 0 18px; }
 .heading strong { color: var(--text); font-weight: 600; }
 

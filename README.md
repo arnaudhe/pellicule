@@ -19,6 +19,9 @@ d'un dossier (et de ses sous-dossiers) dans le navigateur.
   Plusieurs mots affinent : `2025 plage` trouve les fichiers « plage » rangés sous `2025`.
   Les résultats sont partageables (`/?q=plage`) et la visionneuse navigue dans les résultats.
 - **Réglages d'image** : luminosité, gamma, contraste, saturation (curseurs, mémorisés).
+- **Mot de passe (optionnel)** : hash Argon2id passé en ligne de commande, page de connexion,
+  session de 30 jours (cookie signé, `HttpOnly`, `SameSite=Lax`), blocage 10 min après
+  5 échecs depuis la même adresse.
 - **Liens opaques** : chaque fichier / dossier est désigné par un identifiant de 16 caractères
   (BLAKE3 à clé du chemin, encodé base64url), `2025/vacances/toto/IMG_01.jpg` devient un lien de la forme `/m/iVDX8VGFHhtXhXK8`.
   Les liens sont stables entre deux redémarrages ; avec `--secret`, ils ne sont pas devinables.
@@ -48,7 +51,32 @@ cargo build --release
 | `-s, --secret` | `PELLICULE_SECRET` | *(vide)* | clé des identifiants opaques |
 | `--cache-dir` | `PELLICULE_CACHE` | `<tmp>/pellicule-cache` | cache des miniatures |
 | `--no-cache` | | | désactive le cache disque |
+| `--password-hash` | `PELLICULE_PASSWORD_HASH` | *(aucun)* | active le mot de passe (hash Argon2) |
+| `--hash-password` | | | génère un hash puis quitte |
 | `--ffmpeg`, `--ffprobe` | `PELLICULE_FFMPEG`, `PELLICULE_FFPROBE` | `ffmpeg`, `ffprobe` | exécutables |
+
+## Protéger par mot de passe
+
+Générez le hash (le mot de passe est demandé deux fois, sans écho) :
+
+```bash
+pellicule --hash-password
+```
+
+puis passez-le **entre apostrophes** (il contient des `$`) :
+
+```bash
+pellicule /chemin/photos --password-hash '$argon2id$v=19$m=19456,t=2,p=1$…'
+```
+
+Pour éviter que le hash apparaisse dans la liste des processus, préférez la variable
+d'environnement `PELLICULE_PASSWORD_HASH` (fichier `EnvironmentFile=` de systemd, par exemple).
+
+- La clé qui signe les sessions est conservée dans le dossier de cache (`session.key`) :
+  les sessions survivent aux redémarrages. Avec `--no-cache`, elle change à chaque démarrage.
+- Changer de mot de passe invalide toutes les sessions existantes.
+- Derrière un reverse proxy local, l'adresse du client est lue dans `X-Forwarded-For`
+  et le cookie reçoit l'attribut `Secure` si `X-Forwarded-Proto: https`.
 
 ## Raccourcis clavier
 
@@ -67,6 +95,6 @@ cargo build --release
 ## Notes
 
 - Les fichiers et dossiers cachés (`.xxx`, `@eaDir`, `#recycle`…) sont ignorés.
-- Aucune authentification : exposez le service derrière un reverse proxy authentifié si
-  l'adresse d'écoute n'est pas locale.
+- Sans `--password-hash`, la galerie est ouverte à quiconque atteint le port. Hors réseau local,
+  servez-la en HTTPS (reverse proxy) : le mot de passe transite sinon en clair.
 - Les liens symboliques sont suivis.

@@ -1,3 +1,4 @@
+mod auth;
 mod index;
 mod media;
 mod subs;
@@ -10,11 +11,12 @@ use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
 use axum::body::Body;
-use axum::extract::{Path as UrlPath, Query, Request, State};
+use axum::extract::{ConnectInfo, Path as UrlPath, Query, Request, State};
 use axum::http::{HeaderValue, StatusCode, header};
-use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
-use axum::{Json, Router};
+use axum::middleware::{self, Next};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use axum::{Form, Json, Router};
 use clap::Parser;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -30,8 +32,8 @@ use media::{Ffmpeg, Kind};
 #[command(version, about)]
 struct Args {
     /// Dossier racine contenant les médias
-    #[arg(env = "PELLICULE_ROOT")]
-    root: PathBuf,
+    #[arg(env = "PELLICULE_ROOT", required_unless_present = "hash_password")]
+    root: Option<PathBuf>,
 
     /// Adresse IP d'écoute
     #[arg(short, long, env = "PELLICULE_IP", default_value = "127.0.0.1")]
@@ -64,6 +66,16 @@ struct Args {
     #[arg(long)]
     no_cache: bool,
 
+    /// Protège l'accès par mot de passe : hash Argon2 au format PHC
+    /// ("$argon2id$v=19$…"), à générer avec --hash-password.
+    /// Pensez aux apostrophes autour du hash dans le shell.
+    #[arg(long, env = "PELLICULE_PASSWORD_HASH", hide_env_values = true)]
+    password_hash: Option<String>,
+
+    /// Demande un mot de passe, affiche son hash Argon2 puis quitte
+    #[arg(long, exclusive = true)]
+    hash_password: bool,
+
     /// Exécutable ffmpeg
     #[arg(long, env = "PELLICULE_FFMPEG", default_value = "ffmpeg")]
     ffmpeg: String,
@@ -78,6 +90,7 @@ struct AppState {
     index: Index,
     ffmpeg: Ffmpeg,
     thumbs: thumbs::Thumbnailer,
+    auth: Option<auth::Auth>,
 }
 
 type Shared = Arc<AppState>;
@@ -86,17 +99,22 @@ const INDEX_HTML: &str = include_str!("../web/index.html");
 const APP_JS: &str = include_str!("../web/app.js");
 const STYLE_CSS: &str = include_str!("../web/style.css");
 const FAVICON: &str = include_str!("../web/favicon.svg");
+const LOGIN_HTML: &str = include_str!("../web/login.html");
 
 #[tokio::main]
 async fn main() {
     let args = Args::parse();
+    if args.hash_password {
+        auth::hash_password_interactive();
+    }
+    let root_arg = args.root.clone().unwrap_or_default();
 
-    let root = match std::fs::canonicalize(&args.root) {
+    let root = match std::fs::canonicalize(&root_arg) {
         Ok(p) if p.is_dir() => p,
         _ => {
             eprintln!(
                 "Erreur : « {} » n'est pas un dossier accessible.",
-                args.root.display()
+                root_arg.display()
             );
             std::process::exit(1);
         }
@@ -122,12 +140,35 @@ async fn main() {
         eprintln!("ℹ aucun --secret fourni : les identifiants sont opaques mais déterministes.");
     }
 
+    let auth = match args.password_hash.filter(|h| !h.trim().is_empty()) {
+        Some(hash) => match auth::Auth::new(hash.trim().to_string(), cache_dir.as_deref()) {
+            Ok(a) => {
+                println!("🔒 accès protégé par mot de passe.");
+                Some(a)
+            }
+            Err(e) => {
+                eprintln!("Erreur : --password-hash : {e}");
+                std::process::exit(1);
+            }
+        },
+        None => {
+            if !args.ip.is_loopback() {
+                eprintln!(
+                    "⚠ aucune authentification et écoute sur {} : la galerie est accessible à tous.",
+                    args.ip
+                );
+            }
+            None
+        }
+    };
+
     let index = Index::new(root.clone(), &args.secret);
     let state = Arc::new(AppState {
         title: args.title,
         index,
         ffmpeg,
         thumbs: thumbs::Thumbnailer::new(cache_dir),
+        auth,
     });
 
     {
@@ -162,6 +203,9 @@ async fn main() {
         .route("/raw/{id}", get(raw))
         .route("/thumb/{id}", get(thumb))
         .route("/stream/{id}", get(stream))
+        .route("/login", get(login_page).post(login))
+        .route("/logout", post(logout))
+        .layer(middleware::from_fn_with_state(state.clone(), require_auth))
         .with_state(state.clone());
 
     let addr = SocketAddr::new(args.ip, args.port);
@@ -174,12 +218,15 @@ async fn main() {
     };
     println!("🎞  {} — {}", state.title, root.display());
     println!("  http://{addr}/");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            let _ = tokio::signal::ctrl_c().await;
-        })
-        .await
-        .unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        let _ = tokio::signal::ctrl_c().await;
+    })
+    .await
+    .unwrap();
 }
 
 // ---------------------------------------------------------------------------
@@ -255,6 +302,183 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
 }
 
 // ---------------------------------------------------------------------------
+// Authentication
+
+/// Paths reachable without a session (the login page needs its styles).
+fn is_public(path: &str) -> bool {
+    matches!(path, "/login" | "/favicon.svg" | "/static/style.css")
+}
+
+fn cookie<'a>(req: &'a Request, name: &str) -> Option<&'a str> {
+    req.headers()
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(';'))
+        .filter_map(|kv| kv.trim().split_once('='))
+        .find(|(k, _)| *k == name)
+        .map(|(_, v)| v)
+}
+
+async fn require_auth(State(st): State<Shared>, req: Request, next: Next) -> Response {
+    let Some(auth) = &st.auth else {
+        return next.run(req).await;
+    };
+    let path = req.uri().path();
+    if is_public(path) || cookie(&req, auth::COOKIE).is_some_and(|t| auth.valid_session(t)) {
+        return next.run(req).await;
+    }
+    // Pages redirect to the login form; API and media calls get a plain 401.
+    let is_page = path == "/" || path.starts_with("/d/") || path.starts_with("/m/");
+    if is_page && req.method() == axum::http::Method::GET {
+        let target = req
+            .uri()
+            .path_and_query()
+            .map(|p| p.as_str())
+            .unwrap_or("/");
+        let next_param: String = form_urlencode(target);
+        return Redirect::to(&format!("/login?next={next_param}")).into_response();
+    }
+    StatusCode::UNAUTHORIZED.into_response()
+}
+
+fn form_urlencode(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// Only same-site relative paths are accepted as a post-login destination.
+fn safe_next(next: Option<&str>) -> String {
+    match next {
+        Some(n) if n.starts_with('/') && !n.starts_with("//") && !n.contains('\\') => n.to_string(),
+        _ => "/".to_string(),
+    }
+}
+
+/// Real client address: the peer, or X-Forwarded-For when behind a local proxy.
+fn client_ip(req_headers: &axum::http::HeaderMap, peer: SocketAddr) -> IpAddr {
+    if peer.ip().is_loopback()
+        && let Some(ip) = req_headers
+            .get("x-forwarded-for")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.split(',').next())
+            .and_then(|v| v.trim().parse().ok())
+    {
+        return ip;
+    }
+    peer.ip()
+}
+
+#[derive(Deserialize)]
+struct LoginQuery {
+    next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct LoginForm {
+    #[serde(default)]
+    password: String,
+    next: Option<String>,
+}
+
+fn render_login(st: &AppState, next: &str, error: &str) -> Html<String> {
+    Html(
+        LOGIN_HTML
+            .replace("{{TITLE}}", &html_escape(&st.title))
+            .replace("{{NEXT}}", &html_escape(next))
+            .replace("{{ERROR}}", &html_escape(error))
+            .replace(
+                "{{ERROR_HIDDEN}}",
+                if error.is_empty() { "hidden" } else { "" },
+            ),
+    )
+}
+
+async fn login_page(State(st): State<Shared>, Query(q): Query<LoginQuery>) -> Response {
+    if st.auth.is_none() {
+        return Redirect::to("/").into_response();
+    }
+    render_login(&st, &safe_next(q.next.as_deref()), "").into_response()
+}
+
+async fn login(
+    State(st): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    headers: axum::http::HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let Some(auth_ref) = st.auth.as_ref() else {
+        return Redirect::to("/").into_response();
+    };
+    let next = safe_next(form.next.as_deref());
+    let ip = client_ip(&headers, peer);
+    if auth_ref.locked(ip) {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            render_login(
+                &st,
+                &next,
+                "Trop de tentatives. Réessayez dans quelques minutes.",
+            ),
+        )
+            .into_response();
+    }
+    let st2 = st.clone();
+    let ok = tokio::task::spawn_blocking(move || {
+        st2.auth
+            .as_ref()
+            .is_some_and(|a| a.verify(ip, &form.password))
+    })
+    .await
+    .unwrap_or(false);
+    if !ok {
+        // Slow down guessing a little more.
+        tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+        eprintln!("ℹ échec de connexion depuis {ip}");
+        return (
+            StatusCode::UNAUTHORIZED,
+            render_login(&st, &next, "Mot de passe incorrect."),
+        )
+            .into_response();
+    }
+    let secure = headers
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"));
+    let cookie = format!(
+        "{}={}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
+        auth::COOKIE,
+        auth_ref.new_session(),
+        auth::SESSION_DAYS * 86_400,
+        if secure { "; Secure" } else { "" }
+    );
+    let mut res = Redirect::to(&next).into_response();
+    if let Ok(v) = HeaderValue::from_str(&cookie) {
+        res.headers_mut().insert(header::SET_COOKIE, v);
+    }
+    res
+}
+
+async fn logout() -> Response {
+    let mut res = Redirect::to("/login").into_response();
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&format!(
+            "{}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
+            auth::COOKIE
+        ))
+        .unwrap(),
+    );
+    res
+}
+
+// ---------------------------------------------------------------------------
 // Pages
 
 async fn page(State(st): State<Shared>) -> Html<String> {
@@ -262,7 +486,8 @@ async fn page(State(st): State<Shared>) -> Html<String> {
     Html(
         INDEX_HTML
             .replace("{{TITLE}}", &title)
-            .replace("{{ROOT}}", &st.index.root_id()),
+            .replace("{{ROOT}}", &st.index.root_id())
+            .replace("{{AUTH}}", if st.auth.is_some() { "" } else { "hidden" }),
     )
 }
 

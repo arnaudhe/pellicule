@@ -33,6 +33,11 @@
     <input id="search-input" type="search" placeholder="Rechercher" aria-label="Rechercher une photo, une vidéo ou un dossier" spellcheck="false">
     <kbd id="search-kbd">/</kbd>
   </form>
+  <form class="logout" method="post" action="/logout" {{AUTH}}>
+    <button type="submit" title="Se déconnecter" aria-label="Se déconnecter">
+      <svg viewBox="0 0 24 24"><path d="M9 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h3M16 17l5-5-5-5M21 12H9"/></svg>
+    </button>
+  </form>
 </header>
 
 <main id="gallery" class="gallery">
