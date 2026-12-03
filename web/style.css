@@ -163,9 +163,22 @@ svg .fill { fill: currentColor; stroke: none; }
   padding: 12px 16px; background: linear-gradient(rgba(0,0,0,.6), transparent);
   transition: opacity .3s;
 }
-.v-title { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
-.v-title #v-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.v-title .muted { font-variant-numeric: tabular-nums; font-size: 13px; flex: none; }
+.v-title { display: flex; flex-direction: column; min-width: 0; }
+.v-line { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
+.v-line #v-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v-line .muted { font-variant-numeric: tabular-nums; font-size: 13px; flex: none; }
+.v-date { font-size: 12px; color: #b9b6af; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.v-date.approx { color: var(--muted); font-style: italic; }
+
+/* ---------- Confidential veil ---------- */
+.veil {
+  position: fixed; inset: 0; z-index: 2147483647; background: #0b0b0c;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  cursor: default; user-select: none;
+}
+.veil .mark { width: 30px; height: 30px; border-radius: 8px; opacity: .55; }
+.veil-hint { color: #55534f; font-size: 13px; letter-spacing: .02em; }
+.veil kbd { font: 11px/1 var(--font); border: 1px solid #2a2a2f; border-radius: 5px; padding: 3px 6px; color: #8d8b86; }
 .v-actions { display: flex; gap: 4px; flex: none; }
 .v-actions > * { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 50%; color: #d8d6d0; transition: background .2s, color .2s; }
 .v-actions > *:hover, .v-actions > .on { background: rgba(255,255,255,.1); color: #fff; }

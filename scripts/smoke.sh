@@ -43,6 +43,7 @@ page=$(curl -fs "$BASE/")
 ROOT=$(sed -n 's/.*data-root="\([^"]*\)".*/\1/p' <<< "$page")
 [[ "$ROOT" =~ ^[A-Za-z0-9_-]{16}$ ]] || fail "identifiant racine absent de la page"
 grep -q "<title>Smoke</title>" <<< "$page" || fail "titre non injecté"
+grep -q 'data-confidential=""' <<< "$page" || fail "mode confidentiel actif par défaut"
 ok "page d'accueil"
 
 listing=$(curl -fs "$BASE/api/dir/$ROOT")
@@ -58,12 +59,14 @@ ok "recherche (casse et accents ignorés)"
 [ "$(curl -s -o /dev/null -w '%{content_type}' "$BASE/thumb/$FILE")" = image/jpeg ] || fail "/thumb"
 [ "$(code "$BASE/api/dir/AAAAAAAAAAAAAAAA")" = 404 ] || fail "id inconnu"
 [ "$(code "$BASE/raw/..%2F..%2Fetc%2Fpasswd")" = 404 ] || fail "chemin hors racine"
-ok "fichiers, miniatures, 404"
+grep -q '"date":{"value":"[0-9-]*T[0-9:]*Z","source":"file"}' <<< "$(curl -fs "$BASE/api/media/$FILE")" \
+  || fail "date du média absente"
+ok "fichiers, miniatures, date, 404"
 stop
 
 # --- With password ----------------------------------------------------------
 HASH=$(printf 'tournesol' | "$BIN" --hash-password)
-start --password-hash "$HASH"
+PELLICULE_CONFIDENTIAL=1 start --password-hash "$HASH"
 [ "$(code "$BASE/api/dir/$ROOT")" = 401 ] || fail "API accessible sans session"
 [ "$(code "$BASE/")" = 303 ] || fail "pas de redirection vers /login"
 [ "$(code -d password=faux "$BASE/login")" = 401 ] || fail "mauvais mot de passe accepté"
@@ -72,6 +75,8 @@ COOKIE=$(curl -s -D - -o /dev/null -d password=tournesol "$BASE/login" \
 [ -n "$COOKIE" ] || fail "pas de cookie de session"
 [ "$(code -b "$COOKIE" "$BASE/api/dir/$ROOT")" = 200 ] || fail "session refusée"
 ok "authentification"
+curl -fs -b "$COOKIE" "$BASE/" | grep -q 'data-confidential="1"' || fail "PELLICULE_CONFIDENTIAL ignorée"
+ok "mode confidentiel (variable d'environnement)"
 stop
 
 echo "Smoke test réussi."

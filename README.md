@@ -20,6 +20,14 @@ d'un dossier (et de ses sous-dossiers) dans le navigateur.
   de toute l'arborescence, insensible à la casse et aux accents (« ete » trouve « Été »).
   Plusieurs mots affinent : `2025 plage` trouve les fichiers « plage » rangés sous `2025`.
   Les résultats sont partageables (`/?q=plage`) et la visionneuse navigue dans les résultats.
+- **Date du média** dans la visionneuse : date de prise de vue EXIF pour les photos (avec le
+  fuseau horaire s'il est enregistré), date d'enregistrement pour les vidéos (métadonnées MP4,
+  MOV, MKV, AVI). À défaut, la date de modification du fichier est affichée comme telle
+  (« Fichier modifié le … », en italique).
+- **Mode confidentiel** (`--confidential`) : dès que l'onglet perd le focus (autre onglet, autre
+  fenêtre, mise en veille), un voile opaque masque la galerie, met la vidéo en pause et remplace le
+  titre de l'onglet par le titre neutre. Seule la touche **Q** le retire ; les autres touches et
+  les clics sont ignorés tant qu'il est affiché.
 - **Réglages d'image** : luminosité, gamma, contraste, saturation (curseurs, mémorisés).
 - **Mot de passe (optionnel)** : hash Argon2id passé en ligne de commande, page de connexion,
   session de 30 jours (cookie signé, `HttpOnly`, `SameSite=Lax`), blocage 10 min après
@@ -92,6 +100,7 @@ cargo build --release
 | `--no-cache` | | | désactive le cache disque |
 | `--password-hash` | `PELLICULE_PASSWORD_HASH` | *(aucun)* | active le mot de passe (hash Argon2) |
 | `--hash-password` | | | génère un hash puis quitte |
+| `--confidential` | `PELLICULE_CONFIDENTIAL` | désactivé | voile opaque à la perte de focus (`1`, `true`, `yes`, `on`) |
 | `--ffmpeg`, `--ffprobe` | `PELLICULE_FFMPEG`, `PELLICULE_FFPROBE` | `ffmpeg`, `ffprobe` | exécutables |
 
 ## Protéger par mot de passe
@@ -133,6 +142,7 @@ symbolique — par exemple un dossier créé à l'avance dans `/tmp` par un autr
 | Touche | Action |
 |---|---|
 | `/` | rechercher (dans la galerie) |
+| `q` | retirer le voile (mode confidentiel) |
 | ← / → | photo précédente / suivante — en vidéo : ±10 s (Maj : ±60 s) |
 | PgPréc / PgSuiv, `p` / `n` | média précédent / suivant |
 | Espace, `k` | lecture / pause |

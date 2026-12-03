@@ -67,6 +67,8 @@ pub struct Probe {
     pub height: Option<u64>,
     /// Text subtitle streams, indexed among subtitle streams (`0:s:N`).
     pub subtitles: Vec<EmbeddedSub>,
+    /// Recording date from the container tags, normalized (see `dates`).
+    pub creation: Option<String>,
 }
 
 impl Probe {
@@ -147,6 +149,27 @@ impl Ffmpeg {
                 .and_then(|d| d.parse().ok()),
             ..Default::default()
         };
+        // QuickTime's local date (with offset) first, then the generic UTC one,
+        // then AVI/MKV spellings; the first video stream may carry it too.
+        let tag_date = |tags: &serde_json::Value| {
+            [
+                "com.apple.quicktime.creationdate",
+                "creation_time",
+                "date",
+                "DATE",
+                "ICRD",
+            ]
+            .iter()
+            .find_map(|k| tags[*k].as_str().and_then(crate::dates::normalize))
+        };
+        probe.creation = tag_date(&json["format"]["tags"]).or_else(|| {
+            json["streams"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| s["codec_type"] == "video")
+                .find_map(|s| tag_date(&s["tags"]))
+        });
         let mut sub_index = 0;
         for s in json["streams"].as_array().into_iter().flatten() {
             let codec = s["codec_name"].as_str().unwrap_or("").to_string();
