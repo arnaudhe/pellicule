@@ -68,6 +68,17 @@ docker run --rm -it ghcr.io/arnaudhe/pellicule:latest --hash-password
 ```
 
 puis ajoutez `-e PELLICULE_PASSWORD_HASH='$argon2id$…'` à la commande `docker run`.
+
+Avec un fichier de configuration (sans `root` : l'image utilise `/media`) :
+
+```bash
+docker run -d --name pellicule -p 8080:8080 -v /chemin/photos:/media:ro -v pellicule-cache:/cache -v /etc/pellicule.toml:/etc/pellicule.toml:ro -e PELLICULE_CONFIG=/etc/pellicule.toml ghcr.io/arnaudhe/pellicule:latest
+```
+
+Attention : les variables `PELLICULE_*` définies par l'image (`PELLICULE_IP`, `PELLICULE_PORT`,
+`PELLICULE_ROOT`, `PELLICULE_CACHE`) l'emportent sur le fichier ; changez plutôt le port avec
+`-p` côté Docker. Le fichier doit être lisible par l'utilisateur du conteneur (uid 10001) :
+`sudo chown 10001 /etc/pellicule.toml && sudo chmod 600 /etc/pellicule.toml`.
 Tags disponibles : `latest`, `X.Y.Z`, `X.Y`. Pour construire l'image depuis les sources :
 `docker build -t pellicule .`
 
@@ -92,6 +103,7 @@ cargo build --release
 | Option | Variable d'env. | Défaut | |
 |---|---|---|---|
 | `<ROOT>` | `PELLICULE_ROOT` | — | dossier racine |
+| `-c, --config` | `PELLICULE_CONFIG` | *(aucun)* | fichier de configuration TOML |
 | `-i, --ip` | `PELLICULE_IP` | `127.0.0.1` | adresse d'écoute |
 | `-p, --port` | `PELLICULE_PORT` | `8080` | port d'écoute |
 | `-t, --title` | `PELLICULE_TITLE` | `Pellicule` | titre affiché |
@@ -102,6 +114,33 @@ cargo build --release
 | `--hash-password` | | | génère un hash puis quitte |
 | `--confidential` | `PELLICULE_CONFIDENTIAL` | désactivé | voile opaque à la perte de focus (`1`, `true`, `yes`, `on`) |
 | `--ffmpeg`, `--ffprobe` | `PELLICULE_FFMPEG`, `PELLICULE_FFPROBE` | `ffmpeg`, `ffprobe` | exécutables |
+
+### Fichier de configuration
+
+Toutes ces options peuvent aussi être regroupées dans un fichier TOML :
+
+```bash
+pellicule --config /etc/pellicule.toml
+```
+
+```toml
+root = "/srv/photos"
+ip = "0.0.0.0"
+title = "Nos souvenirs"
+secret = "une phrase secrète"
+password_hash = "$argon2id$v=19$m=19456,t=2,p=1$…"
+confidential = true
+```
+
+- Les clés reprennent le nom long des options, avec `_` au lieu de `-` (`cache_dir`,
+  `password_hash`, `no_cache`…). Toutes sont facultatives ; voir
+  [`pellicule.example.toml`](pellicule.example.toml) pour la liste commentée.
+- Priorité : **ligne de commande > variables d'environnement > fichier > défauts**. On peut
+  donc surcharger ponctuellement : `pellicule --config prod.toml --port 9000`.
+- Une clé inconnue ou une valeur invalide arrête le démarrage avec un message qui la désigne.
+- Les chemins relatifs (`root`, `cache_dir`) sont résolus depuis le dossier du fichier.
+- Si le fichier contient `secret` ou `password_hash` et reste lisible par d'autres comptes,
+  un avertissement le signale : `chmod 600 pellicule.toml`.
 
 ## Protéger par mot de passe
 
@@ -117,8 +156,9 @@ puis passez-le **entre apostrophes** (il contient des `$`) :
 pellicule /chemin/photos --password-hash '$argon2id$v=19$m=19456,t=2,p=1$…'
 ```
 
-Pour éviter que le hash apparaisse dans la liste des processus, préférez la variable
-d'environnement `PELLICULE_PASSWORD_HASH` (fichier `EnvironmentFile=` de systemd, par exemple).
+Pour éviter que le hash apparaisse dans la liste des processus, mettez-le plutôt dans le
+[fichier de configuration](#fichier-de-configuration) (`password_hash = "…"`) ou dans la
+variable d'environnement `PELLICULE_PASSWORD_HASH`.
 
 - La clé qui signe les sessions est conservée dans le dossier de cache (`session.key`) :
   les sessions survivent aux redémarrages. Avec `--no-cache`, elle change à chaque démarrage.

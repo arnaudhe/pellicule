@@ -1,0 +1,39 @@
+# Configuration de Pellicule — exemple commenté.
+#
+#   pellicule --config /etc/pellicule.toml        (ou PELLICULE_CONFIG=…)
+#
+# Toutes les clés sont facultatives. Une option passée en ligne de commande ou
+# par variable d'environnement (PELLICULE_*) l'emporte sur ce fichier.
+# Une clé inconnue est une erreur. Les chemins relatifs sont résolus depuis le
+# dossier de ce fichier.
+#
+# Ce fichier peut contenir le secret et le hash du mot de passe :
+#   chmod 600 pellicule.toml
+
+# Dossier racine des médias.
+root = "/srv/photos"
+
+# Adresse et port d'écoute (défaut : 127.0.0.1:8080).
+# ip = "0.0.0.0"
+# port = 8080
+
+# Titre affiché dans l'interface (défaut : "Pellicule").
+# title = "Nos souvenirs"
+
+# Secret des identifiants opaques : les liens restent stables tant qu'il ne
+# change pas ; sans lui, un identifiant peut être recalculé depuis le chemin.
+# secret = "une longue phrase secrète"
+
+# Mot de passe : hash Argon2 généré par `pellicule --hash-password`.
+# password_hash = "$argon2id$v=19$m=19456,t=2,p=1$…"
+
+# Voile opaque quand l'onglet perd le focus (défaut : false).
+# confidential = true
+
+# Cache des miniatures et de la clé de session (défaut : ~/.cache/pellicule).
+# cache_dir = "/var/cache/pellicule"
+# no_cache = false
+
+# Exécutables ffmpeg / ffprobe (défaut : cherchés dans le PATH).
+# ffmpeg = "/usr/bin/ffmpeg"
+# ffprobe = "/usr/bin/ffprobe"

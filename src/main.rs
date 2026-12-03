@@ -1,5 +1,6 @@
 mod auth;
 mod cache;
+mod config;
 mod dates;
 mod index;
 mod media;
@@ -19,7 +20,7 @@ use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{get, post};
 use axum::{Form, Json, Router};
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
 use tokio_util::io::ReaderStream;
@@ -34,8 +35,14 @@ use media::{Ffmpeg, Kind};
 #[command(version, about)]
 struct Args {
     /// Dossier racine contenant les médias
-    #[arg(env = "PELLICULE_ROOT", required_unless_present = "hash_password")]
+    #[arg(env = "PELLICULE_ROOT")]
     root: Option<PathBuf>,
+
+    /// Fichier de configuration TOML (clés = noms des options longues, avec
+    /// "_" au lieu de "-"). La ligne de commande et les variables
+    /// d'environnement l'emportent sur le fichier.
+    #[arg(short, long, env = "PELLICULE_CONFIG")]
+    config: Option<PathBuf>,
 
     /// Adresse IP d'écoute
     #[arg(short, long, env = "PELLICULE_IP", default_value = "127.0.0.1")]
@@ -99,6 +106,34 @@ struct Args {
     ffprobe: String,
 }
 
+impl Args {
+    /// Fills every option not given on the command line or in the
+    /// environment with the configuration file's value, if any.
+    fn merge(self, m: &clap::ArgMatches, f: config::ConfigFile) -> Self {
+        use config::pick;
+        Args {
+            root: pick(m, "root", self.root, f.root.map(Some)),
+            config: self.config,
+            ip: pick(m, "ip", self.ip, f.ip),
+            port: pick(m, "port", self.port, f.port),
+            title: pick(m, "title", self.title, f.title),
+            secret: pick(m, "secret", self.secret, f.secret),
+            cache_dir: pick(m, "cache_dir", self.cache_dir, f.cache_dir.map(Some)),
+            no_cache: pick(m, "no_cache", self.no_cache, f.no_cache),
+            password_hash: pick(
+                m,
+                "password_hash",
+                self.password_hash,
+                f.password_hash.map(Some),
+            ),
+            hash_password: self.hash_password,
+            confidential: pick(m, "confidential", self.confidential, f.confidential),
+            ffmpeg: pick(m, "ffmpeg", self.ffmpeg, f.ffmpeg),
+            ffprobe: pick(m, "ffprobe", self.ffprobe, f.ffprobe),
+        }
+    }
+}
+
 struct AppState {
     title: String,
     index: Index,
@@ -118,11 +153,28 @@ const LOGIN_HTML: &str = include_str!("../web/login.html");
 
 #[tokio::main]
 async fn main() {
-    let args = Args::parse();
+    let matches = Args::command().get_matches();
+    let args = Args::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     if args.hash_password {
         auth::hash_password_interactive();
     }
-    let root_arg = args.root.clone().unwrap_or_default();
+    let args = match &args.config {
+        Some(path) => match config::ConfigFile::load(path) {
+            Ok(file) => args.merge(&matches, file),
+            Err(e) => {
+                eprintln!("Erreur : configuration : {e}");
+                std::process::exit(2);
+            }
+        },
+        None => args,
+    };
+    let Some(root_arg) = args.root.clone() else {
+        eprintln!(
+            "Erreur : dossier racine manquant (argument, PELLICULE_ROOT ou « root » dans le fichier de configuration).\n\n{}",
+            Args::command().render_usage()
+        );
+        std::process::exit(2);
+    };
 
     let root = match std::fs::canonicalize(&root_arg) {
         Ok(p) if p.is_dir() => p,

@@ -79,4 +79,26 @@ curl -fs -b "$COOKIE" "$BASE/" | grep -q 'data-confidential="1"' || fail "PELLIC
 ok "mode confidentiel (variable d'environnement)"
 stop
 
+# --- Configuration file -----------------------------------------------------
+# The file gives the root (relative to the file), the title, confidential mode
+# and a wrong port, which the command line (--port) must override.
+cat > "$WORK/pellicule.toml" <<'TOML'
+root = "media"
+port = 1
+title = "Depuis le fichier"
+confidential = true
+TOML
+"$BIN" --config "$WORK/pellicule.toml" --port "$PORT" --cache-dir "$WORK/cache" > "$WORK/log" 2>&1 &
+PID=$!
+for _ in $(seq 50); do curl -fs -o /dev/null "$BASE/static/style.css" && break; sleep 0.1; done
+[ "$(code "$BASE/")" = 200 ] || fail "--config : la ligne de commande ne l'emporte pas (port)"
+page=$(curl -fs "$BASE/")
+grep -q "<title>Depuis le fichier</title>" <<< "$page" || fail "--config : titre du fichier ignoré"
+grep -q 'data-confidential="1"' <<< "$page" || fail "--config : confidential ignoré"
+stop
+echo 'prot = 8080' > "$WORK/faux.toml"
+if "$BIN" --config "$WORK/faux.toml" "$WORK/media" > "$WORK/log" 2>&1; then fail "clé inconnue acceptée"; fi
+grep -q prot "$WORK/log" || fail "l'erreur ne nomme pas la clé inconnue"
+ok "fichier de configuration (priorités, clé inconnue)"
+
 echo "Smoke test réussi."
