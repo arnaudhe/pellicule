@@ -2,11 +2,11 @@
 
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
 
 use image::{ImageDecoder, ImageReader};
 use tokio::sync::Semaphore;
 
+use crate::index::Index;
 use crate::media::{self, Ffmpeg, Kind};
 
 pub const THUMB_SIZE: u32 = 400;
@@ -31,16 +31,11 @@ impl Thumbnailer {
     /// Returns a JPEG thumbnail for `abs`, identified by `id` in the cache.
     pub async fn get(&self, id: &str, abs: &Path, ffmpeg: &Ffmpeg) -> Option<Vec<u8>> {
         let meta = tokio::fs::metadata(abs).await.ok()?;
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let version = media::version(&meta);
         let cache_file = self
             .cache_dir
             .as_ref()
-            .map(|d| d.join(format!("{id}-{mtime}-{THUMB_SIZE}.jpg")));
+            .map(|d| d.join(format!("{id}-{version}-{THUMB_SIZE}.jpg")));
         if let Some(f) = &cache_file
             && let Ok(bytes) = tokio::fs::read(f).await
         {
@@ -73,6 +68,42 @@ impl Thumbnailer {
                 tokio::task::spawn_blocking(move || crate::cache::write_atomic(&f, &data)).await;
         }
         Some(bytes)
+    }
+}
+
+impl Thumbnailer {
+    /// Deletes cached thumbnails whose file is gone or has changed since, and
+    /// leftover temporary files. Call after a full index scan.
+    pub fn cleanup(&self, index: &Index) -> usize {
+        let Some(dir) = &self.cache_dir else { return 0 };
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return 0;
+        };
+        let mut removed = 0;
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name == "session.key" {
+                continue;
+            }
+            let keep = name.strip_suffix(".jpg").and_then(|stem| {
+                // <id:16>-<version>-<size>
+                let (id, rest) = stem.split_at_checked(16)?;
+                let (version, size) = rest.strip_prefix('-')?.rsplit_once('-')?;
+                if size != THUMB_SIZE.to_string() {
+                    return Some(false);
+                }
+                let rel = index.lookup(id)?;
+                let meta = std::fs::metadata(index.absolute(&rel)?).ok()?;
+                Some(media::version(&meta) == version)
+            });
+            let stale_tmp = name.ends_with(".tmp");
+            if ((keep != Some(true) && name.ends_with(".jpg")) || stale_tmp)
+                && std::fs::remove_file(entry.path()).is_ok()
+            {
+                removed += 1;
+            }
+        }
+        removed
     }
 }
 

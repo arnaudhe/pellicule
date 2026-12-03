@@ -61,7 +61,13 @@ ok "recherche (casse et accents ignorés)"
 [ "$(code "$BASE/raw/..%2F..%2Fetc%2Fpasswd")" = 404 ] || fail "chemin hors racine"
 grep -q '"date":{"value":"[0-9-]*T[0-9:]*Z","source":"file"}' <<< "$(curl -fs "$BASE/api/media/$FILE")" \
   || fail "date du média absente"
-ok "fichiers, miniatures, date, 404"
+V=$(curl -fs "$BASE/api/media/$FILE" | sed -n 's/.*"v":"\([^"]*\)".*/\1/p')
+[ -n "$V" ] || fail "version du média absente"
+cc() { curl -s -o /dev/null -D - "$1" | tr -d '\r' | sed -n 's/^[Cc]ache-[Cc]ontrol: //p'; }
+[[ "$(cc "$BASE/raw/$FILE?v=$V")" == *immutable* ]] || fail "/raw versionné non mis en cache"
+[[ "$(cc "$BASE/raw/$FILE?v=perime")" == *no-cache* ]] || fail "/raw avec version périmée mis en cache"
+[[ "$(cc "$BASE/thumb/$FILE?v=$V")" == *immutable* ]] || fail "/thumb versionné non mis en cache"
+ok "fichiers, miniatures, date, versions et cache, 404"
 stop
 
 # --- With password ----------------------------------------------------------

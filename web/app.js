@@ -147,7 +147,7 @@
     const title = f.path !== undefined ? `${f.path ? f.path + "/" : ""}${f.name}` : f.name;
     const tile = h("a", { class: `tile ${f.kind}`, href: `/m/${f.id}`, "data-nav": "", title },
       h("span", { class: "ph" }, f.name));
-    tile.append(fadeIn(h("img", { src: `/thumb/${f.id}`, loading: "lazy", alt: f.name })));
+    tile.append(fadeIn(h("img", { src: `/thumb/${f.id}?v=${f.v}`, loading: "lazy", alt: f.name })));
     if (f.kind === "video") {
       tile.append(h("span", { class: "play" }, svg('<path class="fill" d="M8 5v14l11-7z"/>'), "vidéo"));
     }
@@ -372,7 +372,7 @@
         el.spinner.hidden = true;
         el.stage.replaceChildren(h("div", { class: "fail" }, "Impossible d'afficher cette image."));
       };
-      img.src = `/raw/${info.id}`;
+      img.src = `/raw/${info.id}?v=${info.v}`;
       preloadAround();
     } else {
       el.spinner.hidden = true;
@@ -385,7 +385,7 @@
       const f = state.items[state.index + d];
       if (f && f.kind === "image" && !preloaded.has(f.id)) {
         const img = new Image();
-        img.src = `/raw/${f.id}`;
+        img.src = `/raw/${f.id}?v=${f.v}`;
         preloaded.set(f.id, img);
         if (preloaded.size > 12) preloaded.delete(preloaded.keys().next().value);
       }
@@ -470,7 +470,7 @@
         offset = Math.max(0, at);
         video.src = `/stream/${info.id}?t=${offset.toFixed(2)}`;
       } else {
-        video.src = `/raw/${info.id}`;
+        video.src = `/raw/${info.id}?v=${info.v}`;
         if (at) video.addEventListener("loadedmetadata", () => { video.currentTime = at; }, { once: true });
       }
       el.spinner.hidden = false;

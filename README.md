@@ -168,14 +168,25 @@ variable d'environnement `PELLICULE_PASSWORD_HASH`.
 
 ## Cache
 
-Le dossier de cache contient les miniatures (`<id>-<date de modification>-400.jpg`) et la clé
-de session (`session.key`). Par défaut : `$XDG_CACHE_HOME/pellicule`, sinon `~/.cache/pellicule`.
+Le dossier de cache contient les miniatures (`<id>-<version>-400.jpg`) et la clé de session
+(`session.key`). La version est une empreinte de la date de modification et de la taille du
+fichier : une photo retouchée obtient une nouvelle miniature, et les miniatures périmées (fichier
+modifié ou supprimé) sont effacées au démarrage. Par défaut : `$XDG_CACHE_HOME/pellicule`, sinon `~/.cache/pellicule`.
 
 Comme les miniatures montrent les photos et que la clé signe les sessions, le dossier doit être
 privé : Pellicule le crée en `0700`, resserre ses droits s'ils sont plus larges, et **refuse**
 (cache désactivé, avec un avertissement) un dossier appartenant à un autre utilisateur ou un lien
 symbolique — par exemple un dossier créé à l'avance dans `/tmp` par un autre compte. Évitez
 `/tmp` pour un service permanent : il est souvent vidé au redémarrage.
+
+### Cache du navigateur
+
+Les adresses des photos, vidéos et miniatures portent la version du fichier (`/raw/<id>?v=…`).
+Le navigateur les garde donc en cache sans jamais les redemander, et un fichier remplacé sous le
+même nom change d'adresse : la nouvelle version s'affiche immédiatement. Les couvertures de
+dossier sont revalidées à chaque affichage (réponse `304` si rien n'a changé). Les scripts et
+styles de l'interface sont versionnés de la même façon, ce qui évite qu'un navigateur garde
+l'interface d'une ancienne version de Pellicule.
 
 ## Raccourcis clavier
 

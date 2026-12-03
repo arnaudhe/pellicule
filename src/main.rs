@@ -241,6 +241,10 @@ async fn main() {
         tokio::task::spawn_blocking(move || {
             let n = st.index.scan();
             println!("  {n} éléments indexés.");
+            let removed = st.thumbs.cleanup(&st.index);
+            if removed > 0 {
+                println!("  {removed} miniatures périmées supprimées du cache.");
+            }
         });
     }
 
@@ -250,15 +254,27 @@ async fn main() {
         .route("/m/{id}", get(page))
         .route(
             "/static/app.js",
-            get(|| async { asset(APP_JS, "text/javascript; charset=utf-8") }),
+            get(|q: Query<VersionQuery>| async move {
+                asset(APP_JS, "text/javascript; charset=utf-8", q.0.v)
+            }),
         )
         .route(
             "/static/style.css",
-            get(|| async { asset(STYLE_CSS, "text/css; charset=utf-8") }),
+            get(|q: Query<VersionQuery>| async move {
+                asset(STYLE_CSS, "text/css; charset=utf-8", q.0.v)
+            }),
         )
         .route(
             "/favicon.svg",
-            get(|| async { asset(FAVICON, "image/svg+xml") }),
+            get(|| async {
+                (
+                    [
+                        (header::CONTENT_TYPE, "image/svg+xml"),
+                        (header::CACHE_CONTROL, "public, max-age=86400"),
+                    ],
+                    FAVICON,
+                )
+            }),
         )
         .route("/api/dir/{id}", get(api_dir))
         .route("/api/search", get(api_search))
@@ -297,15 +313,38 @@ async fn main() {
 // ---------------------------------------------------------------------------
 // Helpers
 
-fn asset(body: &'static str, mime: &'static str) -> Response {
-    (
-        [
-            (header::CONTENT_TYPE, mime),
-            (header::CACHE_CONTROL, "public, max-age=3600"),
-        ],
-        body,
-    )
-        .into_response()
+/// Version of the embedded scripts and styles, put in their URLs so that a
+/// new Pellicule release is never mixed with a cached older script.
+static ASSETS_VERSION: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use base64::Engine;
+    let mut h = blake3::Hasher::new();
+    h.update(APP_JS.as_bytes());
+    h.update(STYLE_CSS.as_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&h.finalize().as_bytes()[..6])
+});
+
+#[derive(Deserialize)]
+struct VersionQuery {
+    v: Option<String>,
+}
+
+/// Cache-Control for a versioned URL: kept forever when the version in the
+/// URL is the current one, otherwise revalidated on every use.
+fn cache_policy(requested: Option<&str>, current: &str) -> HeaderValue {
+    if requested == Some(current) {
+        HeaderValue::from_static("private, max-age=31536000, immutable")
+    } else {
+        HeaderValue::from_static("private, no-cache")
+    }
+}
+
+fn asset(body: &'static str, mime: &'static str, v: Option<String>) -> Response {
+    let mut res = ([(header::CONTENT_TYPE, mime)], body).into_response();
+    res.headers_mut().insert(
+        header::CACHE_CONTROL,
+        cache_policy(v.as_deref(), &ASSETS_VERSION),
+    );
+    res
 }
 
 fn html_escape(s: &str) -> String {
@@ -458,6 +497,7 @@ fn render_login(st: &AppState, next: &str, error: &str) -> Html<String> {
         LOGIN_HTML
             .replace("{{TITLE}}", &html_escape(&st.title))
             .replace("{{NEXT}}", &html_escape(next))
+            .replace("{{ASSETS}}", &ASSETS_VERSION)
             .replace("{{ERROR}}", &html_escape(error))
             .replace(
                 "{{ERROR_HIDDEN}}",
@@ -553,7 +593,8 @@ async fn page(State(st): State<Shared>) -> Html<String> {
             .replace("{{TITLE}}", &title)
             .replace("{{ROOT}}", &st.index.root_id())
             .replace("{{AUTH}}", if st.auth.is_some() { "" } else { "hidden" })
-            .replace("{{CONFIDENTIAL}}", if st.confidential { "1" } else { "" }),
+            .replace("{{CONFIDENTIAL}}", if st.confidential { "1" } else { "" })
+            .replace("{{ASSETS}}", &ASSETS_VERSION),
     )
 }
 
@@ -580,6 +621,8 @@ struct FileEntry {
     kind: Kind,
     size: u64,
     mtime: u64,
+    /// Content version, to append to /raw and /thumb URLs (`?v=`).
+    v: String,
 }
 
 #[derive(Serialize)]
@@ -614,6 +657,7 @@ struct SearchFile {
     name: String,
     path: String,
     kind: Kind,
+    v: String,
 }
 
 #[derive(Serialize)]
@@ -736,6 +780,7 @@ async fn api_search(
                     name: file_name(&rel),
                     path: parent_label(&rel),
                     kind,
+                    v: media::version(&meta),
                 });
             }
         }
@@ -808,6 +853,7 @@ async fn api_dir(
                     name,
                     kind,
                     size: meta.len(),
+                    v: media::version(&meta),
                     mtime: meta
                         .modified()
                         .ok()
@@ -872,6 +918,7 @@ struct MediaInfo {
     kind: Kind,
     parent: String,
     size: u64,
+    v: String,
     /// Capture date when known, else the file's modification date.
     date: Option<dates::MediaDate>,
     video: Option<VideoInfo>,
@@ -1027,6 +1074,7 @@ async fn api_media(
         id,
         kind,
         parent,
+        v: media::version(&meta),
         size: meta.len(),
         video,
     }))
@@ -1072,6 +1120,7 @@ async fn api_embedded_subs(
 struct RawQuery {
     #[serde(default)]
     download: Option<u8>,
+    v: Option<String>,
 }
 
 async fn raw(
@@ -1086,6 +1135,10 @@ async fn raw(
         return Err(StatusCode::NOT_FOUND);
     }
     let download = q.download.unwrap_or(0) == 1;
+    let version = std::fs::metadata(&abs)
+        .map(|m| media::version(&m))
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    let policy = cache_policy(q.v.as_deref(), &version);
 
     if kind == Kind::Image && !media::is_web_image(&rel) && !download {
         let jpeg = st
@@ -1093,14 +1146,9 @@ async fn raw(
             .convert_image(&abs)
             .await
             .ok_or(StatusCode::UNSUPPORTED_MEDIA_TYPE)?;
-        return Ok((
-            [
-                (header::CONTENT_TYPE, "image/jpeg"),
-                (header::CACHE_CONTROL, "private, max-age=86400"),
-            ],
-            jpeg,
-        )
-            .into_response());
+        let mut res = ([(header::CONTENT_TYPE, "image/jpeg")], jpeg).into_response();
+        res.headers_mut().insert(header::CACHE_CONTROL, policy);
+        return Ok(res);
     }
 
     let mut res = ServeFile::new(&abs)
@@ -1109,10 +1157,7 @@ async fn raw(
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
         .map(Body::new);
     let headers = res.headers_mut();
-    headers.insert(
-        header::CACHE_CONTROL,
-        HeaderValue::from_static("private, max-age=86400"),
-    );
+    headers.insert(header::CACHE_CONTROL, policy);
     if download {
         let name = file_name(&rel).replace(['"', '\\', '\r', '\n'], "_");
         let ascii: String = name
@@ -1171,9 +1216,12 @@ fn folder_cover(abs: &Path, depth: u8) -> Option<PathBuf> {
 async fn thumb(
     State(st): State<Shared>,
     UrlPath(id): UrlPath<String>,
+    Query(q): Query<VersionQuery>,
+    headers: axum::http::HeaderMap,
 ) -> Result<Response, StatusCode> {
     let (_, abs) = resolve(&st, &id)?;
-    let (cache_id, target) = if abs.is_dir() {
+    let is_dir = abs.is_dir();
+    let (cache_id, target) = if is_dir {
         let a = abs.clone();
         let cover = tokio::task::spawn_blocking(move || folder_cover(&a, 2))
             .await
@@ -1187,6 +1235,28 @@ async fn thumb(
     } else {
         (id.clone(), abs)
     };
+    let version = std::fs::metadata(&target)
+        .map(|m| media::version(&m))
+        .map_err(|_| StatusCode::NOT_FOUND)?;
+    // A folder's cover can change with its content: its URL carries no
+    // version, so it is always revalidated (cheap thanks to the ETag).
+    let policy = if is_dir {
+        HeaderValue::from_static("private, no-cache")
+    } else {
+        cache_policy(q.v.as_deref(), &version)
+    };
+    let etag = HeaderValue::from_str(&format!("\"{cache_id}-{version}\""))
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .is_some_and(|v| v.as_bytes() == etag.as_bytes())
+    {
+        return Ok((
+            StatusCode::NOT_MODIFIED,
+            [(header::ETAG, etag), (header::CACHE_CONTROL, policy)],
+        )
+            .into_response());
+    }
     let bytes = st
         .thumbs
         .get(&cache_id, &target, &st.ffmpeg)
@@ -1194,8 +1264,9 @@ async fn thumb(
         .ok_or(StatusCode::NOT_FOUND)?;
     Ok((
         [
-            (header::CONTENT_TYPE, "image/jpeg"),
-            (header::CACHE_CONTROL, "private, max-age=3600"),
+            (header::CONTENT_TYPE, HeaderValue::from_static("image/jpeg")),
+            (header::CACHE_CONTROL, policy),
+            (header::ETAG, etag),
         ],
         bytes,
     )

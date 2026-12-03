@@ -26,6 +26,23 @@ const VIDEOS: &[&str] = &[
     "ogm", "mxf", "nut",
 ];
 
+/// Short opaque token identifying the current content of a file: it changes
+/// whenever the file is modified (nanosecond mtime) or its size changes.
+/// Used in URLs so that browsers can cache them forever.
+pub fn version(meta: &std::fs::Metadata) -> String {
+    use base64::Engine;
+    let nanos = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let mut h = blake3::Hasher::new();
+    h.update(&nanos.to_le_bytes());
+    h.update(&meta.len().to_le_bytes());
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(&h.finalize().as_bytes()[..6])
+}
+
 pub fn ext(path: &Path) -> String {
     path.extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
@@ -361,5 +378,27 @@ impl Ffmpeg {
             .await
             .ok()?;
         (out.status.success() && !out.stdout.is_empty()).then_some(out.stdout)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_follows_content_changes() {
+        let f = std::env::temp_dir().join(format!("pellicule-version-{}.jpg", std::process::id()));
+        std::fs::write(&f, b"aaaa").unwrap();
+        let v1 = version(&std::fs::metadata(&f).unwrap());
+        assert_eq!(v1, version(&std::fs::metadata(&f).unwrap()), "stable");
+        assert_eq!(v1.len(), 8);
+        assert!(
+            v1.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        std::fs::write(&f, b"bbbb").unwrap(); // same size, newer mtime
+        assert_ne!(v1, version(&std::fs::metadata(&f).unwrap()));
+        std::fs::remove_file(&f).unwrap();
     }
 }

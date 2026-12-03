@@ -60,6 +60,11 @@ impl Index {
         self.register(Path::new(""))
     }
 
+    /// Path of a known token, without triggering a rescan.
+    pub fn lookup(&self, id: &str) -> Option<PathBuf> {
+        self.map.read().unwrap().get(id).cloned()
+    }
+
     /// Resolves a token to a relative path, rescanning the tree if needed.
     pub fn resolve(&self, id: &str) -> Option<PathBuf> {
         if !is_valid_token(id) {
