@@ -82,6 +82,17 @@ struct Args {
     #[arg(long, env = "PELLICULE_PASSWORD_HASH", hide_env_values = true)]
     password_hash: Option<String>,
 
+    /// Durée d'une session sans activité, en heures : chaque visite la
+    /// prolonge, dans la limite de --session-max-days après la connexion
+    #[arg(long, env = "PELLICULE_SESSION_HOURS", default_value_t = auth::DEFAULT_SESSION_HOURS,
+          value_parser = clap::value_parser!(u64).range(1..=24 * 366))]
+    session_hours: u64,
+
+    /// Durée maximale d'une session depuis la connexion, en jours
+    #[arg(long, env = "PELLICULE_SESSION_MAX_DAYS", default_value_t = auth::DEFAULT_SESSION_MAX_DAYS,
+          value_parser = clap::value_parser!(u64).range(1..=3660))]
+    session_max_days: u64,
+
     /// Demande un mot de passe, affiche son hash Argon2 puis quitte
     #[arg(long)]
     hash_password: bool,
@@ -127,6 +138,13 @@ impl Args {
                 f.password_hash.map(Some),
             ),
             hash_password: self.hash_password,
+            session_hours: pick(m, "session_hours", self.session_hours, f.session_hours),
+            session_max_days: pick(
+                m,
+                "session_max_days",
+                self.session_max_days,
+                f.session_max_days,
+            ),
             confidential: pick(m, "confidential", self.confidential, f.confidential),
             ffmpeg: pick(m, "ffmpeg", self.ffmpeg, f.ffmpeg),
             ffprobe: pick(m, "ffprobe", self.ffprobe, f.ffprobe),
@@ -205,7 +223,12 @@ async fn main() {
     }
 
     let auth = match args.password_hash.filter(|h| !h.trim().is_empty()) {
-        Some(hash) => match auth::Auth::new(hash.trim().to_string(), cache_dir.as_deref()) {
+        Some(hash) => match auth::Auth::new(
+            hash.trim().to_string(),
+            cache_dir.as_deref(),
+            args.session_hours,
+            args.session_max_days,
+        ) {
             Ok(a) => {
                 println!("🔒 accès protégé par mot de passe.");
                 Some(a)
@@ -429,8 +452,20 @@ async fn require_auth(State(st): State<Shared>, req: Request, next: Next) -> Res
         return next.run(req).await;
     };
     let path = req.uri().path();
-    if is_public(path) || cookie(&req, auth::COOKIE).is_some_and(|t| auth.valid_session(t)) {
+    if is_public(path) {
         return next.run(req).await;
+    }
+    if let Some(session) = cookie(&req, auth::COOKIE).and_then(|t| auth.check(t)) {
+        // Activity pushes the deadline back (within the absolute limit).
+        let renewal = auth.renewal(&session);
+        let secure = is_https(req.headers());
+        let mut res = next.run(req).await;
+        if let Some((token, max_age)) = renewal
+            && let Some(v) = session_cookie(&token, max_age, secure)
+        {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+        return res;
     }
     // Pages redirect to the login form; API and media calls get a plain 401.
     let is_page = path == "/" || path.starts_with("/d/") || path.starts_with("/m/");
@@ -553,21 +588,28 @@ async fn login(
         )
             .into_response();
     }
-    let secure = headers
-        .get("x-forwarded-proto")
-        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"));
-    let cookie = format!(
-        "{}={}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
-        auth::COOKIE,
-        auth_ref.new_session(),
-        auth::SESSION_SECS,
-        if secure { "; Secure" } else { "" }
-    );
+    let (token, max_age) = auth_ref.new_session();
     let mut res = Redirect::to(&next).into_response();
-    if let Ok(v) = HeaderValue::from_str(&cookie) {
+    if let Some(v) = session_cookie(&token, max_age, is_https(&headers)) {
         res.headers_mut().insert(header::SET_COOKIE, v);
     }
     res
+}
+
+/// Behind a reverse proxy terminating HTTPS.
+fn is_https(headers: &axum::http::HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"https"))
+}
+
+fn session_cookie(token: &str, max_age: u64, secure: bool) -> Option<HeaderValue> {
+    HeaderValue::from_str(&format!(
+        "{}={token}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{}",
+        auth::COOKIE,
+        if secure { "; Secure" } else { "" }
+    ))
+    .ok()
 }
 
 async fn logout() -> Response {

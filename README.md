@@ -30,7 +30,8 @@ d'un dossier (et de ses sous-dossiers) dans le navigateur.
   les clics sont ignorés tant qu'il est affiché.
 - **Réglages d'image** : luminosité, gamma, contraste, saturation (curseurs, mémorisés).
 - **Mot de passe (optionnel)** : hash Argon2id passé en ligne de commande, page de connexion,
-  session de 48 heures (cookie signé, `HttpOnly`, `SameSite=Lax`), blocage 10 min après
+  session prolongée à chaque visite (48 h sans activité, 30 jours au plus depuis la connexion ;
+  cookie signé, `HttpOnly`, `SameSite=Lax`), blocage 10 min après
   5 échecs depuis la même adresse.
 - **Liens opaques** : chaque fichier / dossier est désigné par un identifiant de 16 caractères
   (BLAKE3 à clé du chemin, encodé base64url), `2025/vacances/toto/IMG_01.jpg` devient un lien de la forme `/m/iVDX8VGFHhtXhXK8`.
@@ -112,6 +113,8 @@ cargo build --release
 | `--no-cache` | | | désactive le cache disque |
 | `--password-hash` | `PELLICULE_PASSWORD_HASH` | *(aucun)* | active le mot de passe (hash Argon2) |
 | `--hash-password` | | | génère un hash puis quitte |
+| `--session-hours` | `PELLICULE_SESSION_HOURS` | `48` | session expirée après ce délai sans activité |
+| `--session-max-days` | `PELLICULE_SESSION_MAX_DAYS` | `30` | durée maximale d'une session depuis la connexion |
 | `--confidential` | `PELLICULE_CONFIDENTIAL` | désactivé | voile opaque à la perte de focus (`1`, `true`, `yes`, `on`) |
 | `--ffmpeg`, `--ffprobe` | `PELLICULE_FFMPEG`, `PELLICULE_FFPROBE` | `ffmpeg`, `ffprobe` | exécutables |
 
@@ -162,6 +165,10 @@ variable d'environnement `PELLICULE_PASSWORD_HASH`.
 
 - La clé qui signe les sessions est conservée dans le dossier de cache (`session.key`) :
   les sessions survivent aux redémarrages. Avec `--no-cache`, elle change à chaque démarrage.
+- **Durée des sessions** : une session expire après 48 h sans activité (`--session-hours`).
+  Chaque visite la prolonge — le cookie est renouvelé une fois la moitié du délai écoulée, pas
+  à chaque requête — mais jamais au-delà de 30 jours après la connexion
+  (`--session-max-days`) : il faut alors retaper le mot de passe.
 - Changer de mot de passe invalide toutes les sessions existantes.
 - Derrière un reverse proxy local, l'adresse du client est lue dans `X-Forwarded-For`
   et le cookie reçoit l'attribut `Secure` si `X-Forwarded-Proto: https`.

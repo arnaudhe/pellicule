@@ -27,6 +27,11 @@ root = "/srv/photos"
 # Mot de passe : hash Argon2 généré par `pellicule --hash-password`.
 # password_hash = "$argon2id$v=19$m=19456,t=2,p=1$…"
 
+# Sessions : expirées après session_hours sans activité (chaque visite les
+# prolonge), et au plus session_max_days après la connexion (défauts : 48 h, 30 j).
+# session_hours = 48
+# session_max_days = 30
+
 # Voile opaque quand l'onglet perd le focus (défaut : false).
 # confidential = true
 

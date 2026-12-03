@@ -23,6 +23,8 @@ pub struct ConfigFile {
     pub no_cache: Option<bool>,
     pub password_hash: Option<String>,
     pub confidential: Option<bool>,
+    pub session_hours: Option<u64>,
+    pub session_max_days: Option<u64>,
     pub ffmpeg: Option<String>,
     pub ffprobe: Option<String>,
 }
