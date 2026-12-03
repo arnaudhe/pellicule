@@ -16,7 +16,8 @@ use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 
 pub const COOKIE: &str = "pellicule_session";
-pub const SESSION_DAYS: u64 = 30;
+/// Lifetime of a login session, in seconds.
+pub const SESSION_SECS: u64 = 48 * 3600;
 
 /// Failed attempts allowed per client before being locked out for a while.
 const MAX_FAILURES: u32 = 5;
@@ -87,7 +88,7 @@ impl Auth {
 
     /// A new session token: `<expiry>.<mac>`.
     pub fn new_session(&self) -> String {
-        let expiry = now() + SESSION_DAYS * 86_400;
+        let expiry = now() + SESSION_SECS;
         // Binding the hash makes every session invalid when the password changes.
         let payload = format!("{expiry}");
         format!(

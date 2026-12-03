@@ -560,7 +560,7 @@ async fn login(
         "{}={}; Path=/; Max-Age={}; HttpOnly; SameSite=Lax{}",
         auth::COOKIE,
         auth_ref.new_session(),
-        auth::SESSION_DAYS * 86_400,
+        auth::SESSION_SECS,
         if secure { "; Secure" } else { "" }
     );
     let mut res = Redirect::to(&next).into_response();

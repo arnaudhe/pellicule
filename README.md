@@ -30,7 +30,7 @@ d'un dossier (et de ses sous-dossiers) dans le navigateur.
   les clics sont ignorés tant qu'il est affiché.
 - **Réglages d'image** : luminosité, gamma, contraste, saturation (curseurs, mémorisés).
 - **Mot de passe (optionnel)** : hash Argon2id passé en ligne de commande, page de connexion,
-  session de 30 jours (cookie signé, `HttpOnly`, `SameSite=Lax`), blocage 10 min après
+  session de 48 heures (cookie signé, `HttpOnly`, `SameSite=Lax`), blocage 10 min après
   5 échecs depuis la même adresse.
 - **Liens opaques** : chaque fichier / dossier est désigné par un identifiant de 16 caractères
   (BLAKE3 à clé du chemin, encodé base64url), `2025/vacances/toto/IMG_01.jpg` devient un lien de la forme `/m/iVDX8VGFHhtXhXK8`.
