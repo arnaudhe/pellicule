@@ -13,6 +13,7 @@ encoding_rs = "0.8.44"
 futures-util = "0.3.34"
 getrandom = "0.4.3"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "gif", "webp", "bmp", "tiff"] }
+kamadak-exif = "0.6.2"
 libc = "0.2.191"
 rpassword = "7.5.5"
 serde = { version = "1.0.229", features = ["derive"] }

@@ -1,5 +1,6 @@
 mod auth;
 mod cache;
+mod dates;
 mod index;
 mod media;
 mod subs;
@@ -78,6 +79,17 @@ struct Args {
     #[arg(long)]
     hash_password: bool,
 
+    /// Mode confidentiel : un voile opaque masque la galerie dès que l'onglet
+    /// perd le focus (autre onglet, autre fenêtre) ; la touche Q le retire.
+    /// (variable : 1/0, true/false, yes/no, on/off)
+    #[arg(
+        long,
+        env = "PELLICULE_CONFIDENTIAL",
+        action = clap::ArgAction::SetTrue,
+        value_parser = clap::builder::BoolishValueParser::new()
+    )]
+    confidential: bool,
+
     /// Exécutable ffmpeg
     #[arg(long, env = "PELLICULE_FFMPEG", default_value = "ffmpeg")]
     ffmpeg: String,
@@ -93,6 +105,7 @@ struct AppState {
     ffmpeg: Ffmpeg,
     thumbs: thumbs::Thumbnailer,
     auth: Option<auth::Auth>,
+    confidential: bool,
 }
 
 type Shared = Arc<AppState>;
@@ -168,6 +181,7 @@ async fn main() {
         ffmpeg,
         thumbs: thumbs::Thumbnailer::new(cache_dir),
         auth,
+        confidential: args.confidential,
     });
 
     {
@@ -486,7 +500,8 @@ async fn page(State(st): State<Shared>) -> Html<String> {
         INDEX_HTML
             .replace("{{TITLE}}", &title)
             .replace("{{ROOT}}", &st.index.root_id())
-            .replace("{{AUTH}}", if st.auth.is_some() { "" } else { "hidden" }),
+            .replace("{{AUTH}}", if st.auth.is_some() { "" } else { "hidden" })
+            .replace("{{CONFIDENTIAL}}", if st.confidential { "1" } else { "" }),
     )
 }
 
@@ -805,6 +820,8 @@ struct MediaInfo {
     kind: Kind,
     parent: String,
     size: u64,
+    /// Capture date when known, else the file's modification date.
+    date: Option<dates::MediaDate>,
     video: Option<VideoInfo>,
 }
 
@@ -888,8 +905,16 @@ async fn api_media(
         return Err(StatusCode::NOT_FOUND);
     }
     let parent = st.index.register(rel.parent().unwrap_or(Path::new("")));
+    let mut date = None;
     let video = if kind == Kind::Video {
         let probe = st.ffmpeg.probe(&abs).await;
+        date = probe
+            .as_ref()
+            .and_then(|p| p.creation.clone())
+            .map(|value| dates::MediaDate {
+                value,
+                source: "video",
+            });
         let direct = match &probe {
             Some(p) => p.browser_compatible(&abs),
             None => matches!(
@@ -926,7 +951,26 @@ async fn api_media(
     } else {
         None
     };
+    if kind == Kind::Image {
+        let path = abs.clone();
+        date = tokio::task::spawn_blocking(move || dates::exif_date(&path))
+            .await
+            .ok()
+            .flatten()
+            .map(|value| dates::MediaDate {
+                value,
+                source: "exif",
+            });
+    }
+    let date = date.or_else(|| {
+        let value = dates::file_date(meta.modified().ok()?)?;
+        Some(dates::MediaDate {
+            value,
+            source: "file",
+        })
+    });
     Ok(Json(MediaInfo {
+        date,
         name: file_name(&rel),
         id,
         kind,

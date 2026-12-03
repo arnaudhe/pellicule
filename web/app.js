@@ -8,7 +8,7 @@
     crumbs: $("#crumbs"), folders: $("#folders"), media: $("#media"),
     empty: $("#empty"), error: $("#error"),
     viewer: $("#viewer"), stage: $("#stage"), spinner: $("#spinner"),
-    name: $("#v-name"), count: $("#v-count"),
+    name: $("#v-name"), count: $("#v-count"), date: $("#v-date"),
     prev: $("#btn-prev"), next: $("#btn-next"), close: $("#btn-close"),
     full: $("#btn-full"), download: $("#btn-download"), adjustBtn: $("#btn-adjust"),
     adjust: $("#adjust"), reset: $("#adjust-reset"),
@@ -317,6 +317,30 @@
     go(`/m/${state.items[i].id}`, true);
   }
 
+  const dateTimeFmt = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long", timeStyle: "short" });
+  const dateFmt = new Intl.DateTimeFormat("fr-FR", { dateStyle: "long" });
+  const DATE_SOURCES = {
+    exif: "Date de prise de vue (EXIF)",
+    video: "Date d'enregistrement (métadonnées de la vidéo)",
+    file: "Aucune date de prise de vue : date de modification du fichier",
+  };
+
+  function showDate(d) {
+    const m = d && d.value.match(/^(\d{4})-(\d\d)-(\d\d)(?:T(\d\d):(\d\d):(\d\d)(Z|[+-]\d\d:\d\d)?)?$/);
+    el.date.hidden = !m;
+    if (!m) return;
+    let text;
+    if (!m[4]) text = dateFmt.format(new Date(+m[1], m[2] - 1, +m[3]));
+    // With a zone: shown in the viewer's local time.
+    else if (m[7]) text = dateTimeFmt.format(new Date(d.value));
+    // Without (EXIF): the camera's clock, shown as is.
+    else text = dateTimeFmt.format(new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]));
+    el.date.dateTime = d.value;
+    el.date.textContent = d.source === "file" ? `Fichier modifié le ${text}` : text;
+    el.date.title = DATE_SOURCES[d.source] || "";
+    el.date.classList.toggle("approx", d.source === "file");
+  }
+
   function openMedia(info) {
     const token = ++state.token;
     destroyPlayer();
@@ -326,6 +350,7 @@
     el.name.textContent = info.name;
     el.name.title = info.name;
     el.count.textContent = state.index >= 0 ? `${state.index + 1} / ${state.items.length}` : "";
+    showDate(info.date);
     el.prev.disabled = state.index <= 0;
     el.next.disabled = state.index < 0 || state.index >= state.items.length - 1;
     el.download.href = `/raw/${info.id}?download=1`;
@@ -660,6 +685,53 @@
     }
     e.preventDefault();
   });
+
+  // ------------------------------------------------------------------ confidential mode
+
+  if (document.body.dataset.confidential === "1") {
+    const veil = $("#veil");
+    let realTitle = null;
+
+    const cover = () => {
+      if (!veil.hidden) return;
+      veil.hidden = false;
+      veil.setAttribute("aria-hidden", "false");
+      realTitle = document.title;
+      document.title = TITLE;            // the tab bar must not show names either
+      const video = el.stage.querySelector("video");
+      if (video) video.pause();
+      // The viewer in fullscreen would stay on top of the veil.
+      if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+      if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+    };
+    const uncover = () => {
+      veil.hidden = true;
+      veil.setAttribute("aria-hidden", "true");
+      if (realTitle !== null) document.title = realTitle;
+      realTitle = null;
+    };
+
+    window.addEventListener("blur", cover);
+    document.addEventListener("visibilitychange", () => { if (document.hidden) cover(); });
+    window.addEventListener("pagehide", cover);
+
+    // Keep the neutral title even if a page load finishes while veiled.
+    new MutationObserver(() => {
+      if (!veil.hidden && document.title !== TITLE) {
+        realTitle = document.title;
+        document.title = TITLE;
+      }
+    }).observe(document.querySelector("title"), { childList: true });
+
+    // Capture phase on window: runs before every other handler. While the
+    // veil is up, Q removes it and every other key is swallowed.
+    window.addEventListener("keydown", (e) => {
+      if (veil.hidden) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if ((e.key === "q" || e.key === "Q") && !e.ctrlKey && !e.metaKey && !e.altKey) uncover();
+    }, true);
+  }
 
   render();
 })();
